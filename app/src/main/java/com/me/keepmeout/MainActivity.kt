@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var preLockInput: EditText
     private lateinit var postponeInput: EditText
     private lateinit var peekInput: EditText
+    private lateinit var gameDelayInput: EditText
     private lateinit var saveSettingsButton: Button
     private lateinit var whitelistPickerButton: Button
     private lateinit var whitelistLimitSwitch: Switch
@@ -118,6 +119,7 @@ class MainActivity : Activity() {
         preLockInput = findViewById(R.id.preLockInput)
         postponeInput = findViewById(R.id.postponeInput)
         peekInput = findViewById(R.id.peekInput)
+        gameDelayInput = findViewById(R.id.gameDelayInput)
         saveSettingsButton = findViewById(R.id.saveSettingsButton)
         whitelistPickerButton = findViewById(R.id.whitelistPickerButton)
         whitelistLimitSwitch = findViewById(R.id.whitelistLimitSwitch)
@@ -138,6 +140,7 @@ class MainActivity : Activity() {
         preLockInput.setText(prefs.preLockSeconds.toString())
         postponeInput.setText(prefs.postponeMinutes.toString())
         peekInput.setText(prefs.graceSeconds.toString())
+        gameDelayInput.setText(prefs.gameLockDelaySeconds.toString())
         whitelistLimitSwitch.isChecked = prefs.whitelistLimitEnabled
         protectionSwitch.isChecked = prefs.uninstallProtection
         setupWhitelistDuration()
@@ -292,6 +295,22 @@ class MainActivity : Activity() {
                     }
                 }
             }
+
+            LockPhase.GAME_HOLD -> {
+                val countdownEnd = prefs.stateLockAtMillis
+                if (countdownEnd > now) {
+                    statusTitle.setText(R.string.status_game_countdown)
+                    val seconds = ceil((countdownEnd - now).coerceAtLeast(0L) / 1000.0).toInt()
+                    detail = getString(
+                        R.string.game_countdown_detail,
+                        seconds,
+                        TimeText.full(this, prefs.stateActiveUntilMillis),
+                    )
+                } else {
+                    statusTitle.setText(R.string.status_game_hold)
+                    detail = getString(R.string.game_hold_detail, prefs.gameLockDelaySeconds)
+                }
+            }
         }
 
         if (error.isNotEmpty()) {
@@ -310,7 +329,11 @@ class MainActivity : Activity() {
         postponeWarningButton.text = getString(R.string.postpone_action, prefs.postponeMinutes)
         val canEditSettings = phase == LockPhase.IDLE
         exitLockButton.visibility = if (
-            BuildConfig.DEBUG && (phase == LockPhase.LOCKED || phase == LockPhase.GRACE)
+            BuildConfig.DEBUG && (
+                phase == LockPhase.LOCKED ||
+                    phase == LockPhase.GRACE ||
+                    phase == LockPhase.GAME_HOLD
+                )
         ) {
             View.VISIBLE
         } else {
@@ -320,6 +343,7 @@ class MainActivity : Activity() {
         preLockInput.isEnabled = canEditSettings
         postponeInput.isEnabled = canEditSettings
         peekInput.isEnabled = canEditSettings
+        gameDelayInput.isEnabled = canEditSettings
         saveSettingsButton.isEnabled = canEditSettings
         whitelistPickerButton.isEnabled = canEditSettings
         whitelistLimitSwitch.isEnabled = canEditSettings
@@ -709,6 +733,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.invalid_seconds, Toast.LENGTH_SHORT).show()
             return false
         }
+        val gameDelay = gameDelayInput.text.toString().toIntOrNull()
+        if (gameDelay == null || gameDelay !in 0..300) {
+            Toast.makeText(this, R.string.invalid_game_delay, Toast.LENGTH_SHORT).show()
+            return false
+        }
         val limitEnabled = whitelistLimitSwitch.isChecked
         val whitelistSeconds = parseWhitelistDurationSeconds()
         if (whitelistSeconds == null) {
@@ -719,6 +748,7 @@ class MainActivity : Activity() {
         prefs.preLockSeconds = preLock
         prefs.postponeMinutes = postpone
         prefs.graceSeconds = peek
+        prefs.gameLockDelaySeconds = gameDelay
         prefs.whitelistLimitEnabled = limitEnabled
         prefs.whitelistLimitSeconds = whitelistSeconds
         prefs.uninstallProtection = protectionEnabled

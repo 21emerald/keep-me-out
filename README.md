@@ -15,6 +15,8 @@ Keep Me Out is a small, personal Android app that helps you use your phone less 
 - **Warning before scheduled locks** — a floating countdown starts `preLockSeconds` before the configured start, and the phone locks at the start time.
 - **Postpone the countdown** — during the warning countdown, postpone the lock by N minutes (configurable under **Lock settings**) from the notification or the app. The countdown disappears and only reappears `preLockSeconds` before the new time, then locks. The session still ends at the original end time. A postponed **Lock now** session can still be cancelled from the status card or the notification while its countdown is hidden.
 - **Re-enable inside the window** — if a schedule is turned on again while its own time window is already running, the countdown starts immediately instead of waiting for the next occurrence.
+- **Game deferral** — if a lock becomes due while a game is in the foreground, the lock is held back instead of interrupting the round. Once you leave the game, a configurable countdown (default 30 seconds) runs and then the phone locks; re-entering a game during the countdown cancels it. Set the countdown under **Lock settings**; 0 disables the deferral.
+- **Survives swiping the app away** — the foreground service is revived by the system-bound accessibility service and a watchdog alarm after the app task is removed from recents, so an active lock session keeps re-locking. Force Stop in system settings still stops the app unless device admin is active.
 - **Unlock grace** — every unlock during an active lock gives `graceSeconds` of use, then the phone locks again. This repeats until the session ends.
 - **Whitelist page** — after unlocking during a lock session, a page opens automatically and shows only the whitelisted apps. Tap an app to open it; leaving that app returns to the whitelist page and restarts the grace countdown. The page closes when the lock session ends.
 - **Emergency whitelist** — choose the allowed apps with **App list** and set **Whitelist duration** in minutes or seconds. **Limit total duration** controls how the duration is spent:
@@ -85,7 +87,7 @@ For the first test, use short values: pre-lock **10 s**, grace **5 s**, and lock
 ### Lock now
 
 1. Enter the lock duration in minutes (for example, 29).
-2. Optionally adjust **Countdown before locking**, **Allowed use after unlock**, and the emergency whitelist.
+2. Optionally adjust **Countdown before locking**, **Allowed use after unlock**, **Countdown after a game ends**, and the emergency whitelist.
 3. Tap **Start**.
 4. The floating countdown appears. At zero, the real system lock screen is shown.
 5. Each unlock grants the grace period and opens the whitelist page.
@@ -109,6 +111,7 @@ If you postpone a **Lock now** countdown, the floating countdown is hidden for a
 - Choose **Weekly** and select days, or **One-time** and pick a date plus start/end times.
 - If the end time is earlier than the start time, the window ends on the next day.
 - A warning appears `preLockSeconds` before the start; the phone locks at the start time.
+- If a game is in the foreground at the start time, the lock is held until you leave the game; the post-game countdown then runs and the phone locks.
 - During the warning, **Cancel this lock** skips that occurrence; the schedule remains.
 - During the warning, **Postpone N min** (also available from the notification) pushes the lock back. The countdown disappears and reappears before the new time; the session still ends at the original end time.
 - If the schedule is turned on again while its time window is already running, the countdown starts immediately.
@@ -131,6 +134,8 @@ Tap **Language** and choose **中文** or **English**. The choice is stored by A
 - At the end time, the app stops re-locking but **cannot unlock the phone automatically**. Unlock it normally.
 - Once locked, changing or deleting schedules/settings does not shorten the current session.
 - One-time schedules are cleaned from both saved data and the task list.
+- Game deferral uses the game flag/category declared by the game app. A game that does not declare it is treated like any other app, so the phone locks at the start time.
+- While the game hold is active the session end time does not move; if the session ends before you leave the game, it simply ends without locking again.
 - The status bar shows the system alarm icon because exact alarms use `setAlarmClock`.
 - The service is a foreground service; exact alarms and a battery whitelist keep it reliable.
 
@@ -141,7 +146,7 @@ Tap **Language** and choose **中文** or **English**. The choice is stored by A
 - While device admin is active, Android blocks uninstall, force stop and clear data **all day**, not only during lock sessions. Deactivation cannot be prevented — the app can only show a warning.
 - Device admin mode may require a PIN/pattern/password on each unlock and may disable fingerprint for that unlock.
 - `USE_EXACT_ALARM` fits personal sideloading. Google Play restricts it to alarm clock/timer/calendar use cases; for Play distribution, switch to `SCHEDULE_EXACT_ALARM` with a user grant.
-- OEM battery managers can kill background services. Whitelist the app and enable autostart.
+- OEM battery managers can kill background services. Whitelist the app and enable autostart. After the app is swiped away from recents, the system-bound accessibility service and a watchdog alarm normally bring the lock service back; Force Stop (unless device admin is active) and disabling accessibility still stop enforcement.
 - Some OEM ROMs (ColorOS/OriginOS/MIUI and similar) restrict background activity starts. Allow **background pop-up** for Keep Me Out so the whitelist page can reopen after leaving an app.
 - The whitelist page is an entry page, not a kiosk. Pressing Home can still show the launcher.
 - Special secure screens may hide even accessibility overlays.

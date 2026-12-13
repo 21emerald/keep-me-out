@@ -15,4 +15,5 @@ object ServiceActions {
     const val ALARM_START = "com.me.keepmeout.alarm.START"
     const val ALARM_END = "com.me.keepmeout.alarm.END"
     const val ALARM_GRACE = "com.me.keepmeout.alarm.GRACE"
+    const val ALARM_KEEPALIVE = "com.me.keepmeout.alarm.KEEPALIVE"
 }

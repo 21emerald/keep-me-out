@@ -241,6 +241,42 @@
                 android:textColor="?android:attr/textColorSecondary" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/game_delay_label"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/gameDelayInput"
+                android:layout_width="72dp"
+                android:layout_height="wrap_content"
+                android:digits="0123456789"
+                android:gravity="end"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:maxLength="3"
+                android:selectAllOnFocus="true"
+                android:text="30"
+                android:textSize="16sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="@string/seconds_suffix"
+                android:textColor="?android:attr/textColorSecondary" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/saveSettingsButton"
             android:layout_width="wrap_content"

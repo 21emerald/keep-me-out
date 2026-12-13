@@ -46,11 +46,28 @@ class AlarmScheduler(private val context: Context) {
         alarmManager.cancel(pendingBroadcast(REQUEST_GRACE, ServiceActions.ALARM_GRACE))
     }
 
+    /**
+     * One-shot watchdog used after the task is removed or the service is destroyed while
+     * work is still pending. If an OEM kills the process when the app is swiped away from
+     * recents, this alarm brings the foreground service back so the lock stays enforced.
+     */
+    fun scheduleKeepalive(delayMillis: Long = 1500L) {
+        if (!canScheduleExactAlarms()) return
+        val trigger = System.currentTimeMillis() + delayMillis.coerceAtLeast(100L)
+        val operation = pendingBroadcast(REQUEST_KEEPALIVE, ServiceActions.ALARM_KEEPALIVE)
+        try {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, operation)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to schedule keepalive alarm", e)
+        }
+    }
+
     fun cancelAll() {
         alarmManager.cancel(pendingBroadcast(REQUEST_WARNING, ServiceActions.ALARM_WARNING))
         alarmManager.cancel(pendingBroadcast(REQUEST_START, ServiceActions.ALARM_START))
         alarmManager.cancel(pendingBroadcast(REQUEST_END, ServiceActions.ALARM_END))
         cancelGraceSafety()
+        alarmManager.cancel(pendingBroadcast(REQUEST_KEEPALIVE, ServiceActions.ALARM_KEEPALIVE))
     }
 
     private fun setOrCancel(requestCode: Int, triggerMillis: Long?, action: String, nowMillis: Long) {
@@ -93,5 +110,6 @@ class AlarmScheduler(private val context: Context) {
         private const val REQUEST_START = 1002
         private const val REQUEST_END = 1003
         private const val REQUEST_GRACE = 1004
+        private const val REQUEST_KEEPALIVE = 1005
     }
 }

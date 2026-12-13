@@ -22,6 +22,16 @@ class AppPrefs(context: Context) {
             .putInt(KEY_POSTPONE_MINUTES, value.coerceIn(1, MAX_POSTPONE_MINUTES))
             .commit().let { }
 
+    /**
+     * Seconds to wait after the user leaves a game before locking. 0 disables the
+     * game deferral, so the phone locks at the scheduled start even while a game runs.
+     */
+    var gameLockDelaySeconds: Int
+        get() = sp.getInt(KEY_GAME_LOCK_DELAY, DEFAULT_GAME_LOCK_DELAY).coerceIn(0, 300)
+        set(value) = sp.edit()
+            .putInt(KEY_GAME_LOCK_DELAY, value.coerceIn(0, 300))
+            .commit().let { }
+
     var whitelistPackages: Set<String>
         get() = parseStringSet(sp.getString(KEY_WHITELIST_PACKAGES, null))
         set(value) {
@@ -299,6 +309,7 @@ class AppPrefs(context: Context) {
         private const val KEY_PRE_LOCK = "pre_lock_seconds"
         private const val KEY_GRACE = "grace_seconds"
         private const val KEY_POSTPONE_MINUTES = "postpone_minutes"
+        private const val KEY_GAME_LOCK_DELAY = "game_lock_delay_seconds"
         private const val KEY_WHITELIST_PACKAGES = "whitelist_packages_json"
         private const val KEY_WHITELIST_INITIALIZED = "whitelist_initialized"
         private const val KEY_WHITELIST_LIMIT_ENABLED = "whitelist_limit_enabled"
@@ -330,6 +341,7 @@ class AppPrefs(context: Context) {
         const val DEFAULT_PRE_LOCK = 30
         const val DEFAULT_GRACE = 5
         const val DEFAULT_POSTPONE_MINUTES = 5
+        const val DEFAULT_GAME_LOCK_DELAY = 30
         const val MAX_POSTPONE_MINUTES = 24 * 60
         const val DEFAULT_WHITELIST_LIMIT_MINUTES = 5
         const val DEFAULT_WHITELIST_LIMIT_SECONDS = DEFAULT_WHITELIST_LIMIT_MINUTES * 60

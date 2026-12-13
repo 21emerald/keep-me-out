@@ -127,6 +127,28 @@ class NotificationController(private val service: Service) {
         post(builder.build())
     }
 
+    /** The lock is due but held back because a game is in the foreground. */
+    fun showGameHold(delaySeconds: Int) {
+        val builder = baseBuilder(
+            service.getString(R.string.notification_game_hold_title),
+            service.getString(R.string.notification_game_hold_text, delaySeconds),
+        )
+        post(builder.build())
+    }
+
+    /** The game left the foreground; the phone locks when this countdown ends. */
+    fun showGameCountdown(endMillis: Long, seconds: Int) {
+        val builder = baseBuilder(
+            service.getString(R.string.notification_game_countdown_title),
+            service.getString(R.string.notification_game_countdown_text, seconds),
+        )
+        builder.setShowWhen(true)
+            .setWhen(endMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+        post(builder.build())
+    }
+
     fun showError() {
         val builder = baseBuilder(
             service.getString(R.string.notification_error_title),

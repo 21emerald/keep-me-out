@@ -9,6 +9,7 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = when (intent.action) {
             ServiceActions.ALARM_GRACE -> ServiceActions.ACTION_GRACE_EXPIRED
+            ServiceActions.ALARM_KEEPALIVE -> ServiceActions.ACTION_RECONCILE
             else -> ServiceActions.ACTION_RECONCILE
         }
         try {

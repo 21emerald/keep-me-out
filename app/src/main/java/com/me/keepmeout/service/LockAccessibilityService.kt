@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -14,6 +15,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.TextView
 import com.me.keepmeout.R
+import com.me.keepmeout.data.AppPrefs
+import com.me.keepmeout.data.LockPhase
 
 class LockAccessibilityService : AccessibilityService() {
 
@@ -23,11 +26,13 @@ class LockAccessibilityService : AccessibilityService() {
     private var overlayTitle: TextView? = null
     private var overlaySubtitle: TextView? = null
     private var uninstallGuard: UninstallGuardController? = null
+    private var lastEnsureElapsed = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         uninstallGuard = UninstallGuardController(this)
         instance = this
+        ensureLockService()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -38,11 +43,45 @@ class LockAccessibilityService : AccessibilityService() {
         ) {
             return
         }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // The system rebinds this service after the app process is killed (for
+            // example when the task is swiped away from recents). Bring the lock
+            // service back as soon as we are attached again, so a running lock
+            // session does not silently stop being enforced until the next alarm.
+            ensureLockService()
+        }
         if (uninstallGuard?.onAccessibilityEvent(event) == true) return
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val foregroundPackage = event.packageName?.toString() ?: return
         lastForegroundPackage = foregroundPackage
         LockService.instance?.onForegroundPackage(foregroundPackage)
+    }
+
+    /**
+     * Revive the foreground lock service when it is not running but persisted state says
+     * work is pending. This service is bound by the system, so it survives the app being
+     * swiped away from recents and reconnects before the next user interaction.
+     */
+    private fun ensureLockService() {
+        if (LockService.instance != null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastEnsureElapsed < 2000L) return
+        lastEnsureElapsed = now
+        val prefs = AppPrefs(this)
+        val wallNow = System.currentTimeMillis()
+        val relevant = prefs.hasEnabledSchedules() ||
+            prefs.phase != LockPhase.IDLE ||
+            (prefs.committedEndMillis ?: 0L) > wallNow ||
+            (prefs.manualEndMillis ?: 0L) > wallNow
+        if (!relevant) return
+        try {
+            startForegroundService(
+                Intent(this, LockService::class.java).setAction(ServiceActions.ACTION_RECONCILE)
+            )
+            Log.d(TAG, "reviving LockService")
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to revive LockService", e)
+        }
     }
 
     override fun onInterrupt() = Unit
