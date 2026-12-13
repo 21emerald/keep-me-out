@@ -19,7 +19,7 @@
     <string name="pre_lock_label">Countdown before locking</string>
     <string name="postpone_label">Postpone countdown by</string>
     <string name="grace_label">Allowed use after unlock</string>
-    <string name="game_delay_label">Countdown after a game ends</string>
+    <string name="game_deferral_label">Countdown after a game ends</string>
     <string name="seconds_suffix">seconds</string>
     <string name="save_settings">Save settings</string>
     <string name="postpone_action">Postpone %1$d min</string>
@@ -128,7 +128,6 @@
     <string name="permission_configured">Setup complete.</string>
     <string name="settings_saved">Settings saved</string>
     <string name="invalid_seconds">Seconds must be between 0 and 300</string>
-    <string name="invalid_game_delay">The post-game countdown must be between 0 and 300 seconds (0 disables it)</string>
     <string name="invalid_minutes">Minutes must be between 1 and 1440</string>
     <string name="need_permissions">Complete the required items in Setup first</string>
     <string name="session_busy">A lock or countdown is already active. You cannot start another one right now.</string>

@@ -252,29 +252,15 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="@string/game_delay_label"
+                android:text="@string/game_deferral_label"
                 android:textColor="?android:attr/textColorPrimary"
                 android:textSize="15sp" />
 
-            <EditText
-                android:id="@+id/gameDelayInput"
-                android:layout_width="72dp"
-                android:layout_height="wrap_content"
-                android:digits="0123456789"
-                android:gravity="end"
-                android:importantForAutofill="no"
-                android:inputType="number"
-                android:maxLength="3"
-                android:selectAllOnFocus="true"
-                android:text="30"
-                android:textSize="16sp" />
-
-            <TextView
+            <Switch
+                android:id="@+id/gameDeferralSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="@string/seconds_suffix"
-                android:textColor="?android:attr/textColorSecondary" />
+                android:checked="true" />
         </LinearLayout>
 
         <Button

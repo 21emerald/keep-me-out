@@ -1060,7 +1060,7 @@ class LockService : Service() {
                     )
                 } else {
                     hideOverlay()
-                    notifications.showGameHold(prefs.gameLockDelaySeconds)
+                    notifications.showGameHold(AppPrefs.GAME_END_COUNTDOWN_SECONDS)
                 }
             }
 
@@ -1265,7 +1265,7 @@ class LockService : Service() {
      * then locks. Entering a game again while the countdown runs cancels the countdown.
      */
     private fun beginGameHoldIfNeeded(): Boolean {
-        if (prefs.gameLockDelaySeconds <= 0) return false
+        if (!prefs.gameDeferralEnabled) return false
         if (!isScreenUnlocked()) return false
         if (!isGamePackage(currentForegroundPackage())) return false
         Log.d(TAG, "deferring lock: game in foreground")
@@ -1299,12 +1299,12 @@ class LockService : Service() {
     }
 
     private fun startGameCountdown() {
-        val delay = prefs.gameLockDelaySeconds * 1000L
-        if (delay <= 0L) {
+        if (!prefs.gameDeferralEnabled) {
             performLock()
             return
         }
-        gameCountdownEndMillis = System.currentTimeMillis() + delay
+        gameCountdownEndMillis = System.currentTimeMillis() +
+            AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
     }
 
     /**

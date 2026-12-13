@@ -61,7 +61,7 @@ class MainActivity : Activity() {
     private lateinit var preLockInput: EditText
     private lateinit var postponeInput: EditText
     private lateinit var peekInput: EditText
-    private lateinit var gameDelayInput: EditText
+    private lateinit var gameDeferralSwitch: Switch
     private lateinit var saveSettingsButton: Button
     private lateinit var whitelistPickerButton: Button
     private lateinit var whitelistLimitSwitch: Switch
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         preLockInput = findViewById(R.id.preLockInput)
         postponeInput = findViewById(R.id.postponeInput)
         peekInput = findViewById(R.id.peekInput)
-        gameDelayInput = findViewById(R.id.gameDelayInput)
+        gameDeferralSwitch = findViewById(R.id.gameDeferralSwitch)
         saveSettingsButton = findViewById(R.id.saveSettingsButton)
         whitelistPickerButton = findViewById(R.id.whitelistPickerButton)
         whitelistLimitSwitch = findViewById(R.id.whitelistLimitSwitch)
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         preLockInput.setText(prefs.preLockSeconds.toString())
         postponeInput.setText(prefs.postponeMinutes.toString())
         peekInput.setText(prefs.graceSeconds.toString())
-        gameDelayInput.setText(prefs.gameLockDelaySeconds.toString())
+        gameDeferralSwitch.isChecked = prefs.gameDeferralEnabled
         whitelistLimitSwitch.isChecked = prefs.whitelistLimitEnabled
         protectionSwitch.isChecked = prefs.uninstallProtection
         setupWhitelistDuration()
@@ -308,7 +308,10 @@ class MainActivity : Activity() {
                     )
                 } else {
                     statusTitle.setText(R.string.status_game_hold)
-                    detail = getString(R.string.game_hold_detail, prefs.gameLockDelaySeconds)
+                    detail = getString(
+                        R.string.game_hold_detail,
+                        AppPrefs.GAME_END_COUNTDOWN_SECONDS,
+                    )
                 }
             }
         }
@@ -343,7 +346,7 @@ class MainActivity : Activity() {
         preLockInput.isEnabled = canEditSettings
         postponeInput.isEnabled = canEditSettings
         peekInput.isEnabled = canEditSettings
-        gameDelayInput.isEnabled = canEditSettings
+        gameDeferralSwitch.isEnabled = canEditSettings
         saveSettingsButton.isEnabled = canEditSettings
         whitelistPickerButton.isEnabled = canEditSettings
         whitelistLimitSwitch.isEnabled = canEditSettings
@@ -733,11 +736,6 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.invalid_seconds, Toast.LENGTH_SHORT).show()
             return false
         }
-        val gameDelay = gameDelayInput.text.toString().toIntOrNull()
-        if (gameDelay == null || gameDelay !in 0..300) {
-            Toast.makeText(this, R.string.invalid_game_delay, Toast.LENGTH_SHORT).show()
-            return false
-        }
         val limitEnabled = whitelistLimitSwitch.isChecked
         val whitelistSeconds = parseWhitelistDurationSeconds()
         if (whitelistSeconds == null) {
@@ -748,7 +746,7 @@ class MainActivity : Activity() {
         prefs.preLockSeconds = preLock
         prefs.postponeMinutes = postpone
         prefs.graceSeconds = peek
-        prefs.gameLockDelaySeconds = gameDelay
+        prefs.gameDeferralEnabled = gameDeferralSwitch.isChecked
         prefs.whitelistLimitEnabled = limitEnabled
         prefs.whitelistLimitSeconds = whitelistSeconds
         prefs.uninstallProtection = protectionEnabled

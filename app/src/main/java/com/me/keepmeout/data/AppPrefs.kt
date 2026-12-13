@@ -23,14 +23,17 @@ class AppPrefs(context: Context) {
             .commit().let { }
 
     /**
-     * Seconds to wait after the user leaves a game before locking. 0 disables the
-     * game deferral, so the phone locks at the scheduled start even while a game runs.
+     * Whether a due lock waits for the user to leave a game and then runs a
+     * [GAME_END_COUNTDOWN_SECONDS] countdown. Off means locks start on time even while a
+     * game is in the foreground.
      */
-    var gameLockDelaySeconds: Int
-        get() = sp.getInt(KEY_GAME_LOCK_DELAY, DEFAULT_GAME_LOCK_DELAY).coerceIn(0, 300)
-        set(value) = sp.edit()
-            .putInt(KEY_GAME_LOCK_DELAY, value.coerceIn(0, 300))
-            .commit().let { }
+    var gameDeferralEnabled: Boolean
+        get() = sp.getBoolean(
+            KEY_GAME_DEFERRAL_ENABLED,
+            // Migrate the earlier numeric setting: 0 meant disabled.
+            sp.getInt(KEY_GAME_LOCK_DELAY, GAME_END_COUNTDOWN_SECONDS) > 0,
+        )
+        set(value) = sp.edit().putBoolean(KEY_GAME_DEFERRAL_ENABLED, value).commit().let { }
 
     var whitelistPackages: Set<String>
         get() = parseStringSet(sp.getString(KEY_WHITELIST_PACKAGES, null))
@@ -310,6 +313,7 @@ class AppPrefs(context: Context) {
         private const val KEY_GRACE = "grace_seconds"
         private const val KEY_POSTPONE_MINUTES = "postpone_minutes"
         private const val KEY_GAME_LOCK_DELAY = "game_lock_delay_seconds"
+        private const val KEY_GAME_DEFERRAL_ENABLED = "game_deferral_enabled"
         private const val KEY_WHITELIST_PACKAGES = "whitelist_packages_json"
         private const val KEY_WHITELIST_INITIALIZED = "whitelist_initialized"
         private const val KEY_WHITELIST_LIMIT_ENABLED = "whitelist_limit_enabled"
@@ -341,7 +345,7 @@ class AppPrefs(context: Context) {
         const val DEFAULT_PRE_LOCK = 30
         const val DEFAULT_GRACE = 5
         const val DEFAULT_POSTPONE_MINUTES = 5
-        const val DEFAULT_GAME_LOCK_DELAY = 30
+        const val GAME_END_COUNTDOWN_SECONDS = 30
         const val MAX_POSTPONE_MINUTES = 24 * 60
         const val DEFAULT_WHITELIST_LIMIT_MINUTES = 5
         const val DEFAULT_WHITELIST_LIMIT_SECONDS = DEFAULT_WHITELIST_LIMIT_MINUTES * 60
