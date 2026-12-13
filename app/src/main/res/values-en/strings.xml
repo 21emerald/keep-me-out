@@ -19,7 +19,7 @@
     <string name="pre_lock_label">Countdown before locking</string>
     <string name="postpone_label">Postpone countdown by</string>
     <string name="grace_label">Allowed use after unlock</string>
-    <string name="game_deferral_label">Countdown after a game ends</string>
+    <string name="game_deferral_label">Countdown after game mode ends</string>
     <string name="seconds_suffix">seconds</string>
     <string name="save_settings">Save settings</string>
     <string name="postpone_action">Postpone %1$d min</string>
@@ -91,8 +91,8 @@
     <string name="status_warning">Locking soon</string>
     <string name="status_locked">Locked</string>
     <string name="status_grace">Grace period</string>
-    <string name="status_game_hold">Waiting for the game to end</string>
-    <string name="status_game_countdown">Game over — locking soon</string>
+    <string name="status_game_hold">Game mode</string>
+    <string name="status_game_countdown">Game mode ended — locking soon</string>
     <string name="status_whitelist">Whitelist active</string>
     <string name="whitelist_detail">%1$s left · whitelist apps only · until %2$s</string>
     <string name="whitelist_unlimited_detail">No time limit · whitelist apps only · until %1$s</string>
@@ -104,7 +104,7 @@
     <string name="lock_at">Locks at %1$s</string>
     <string name="lock_until">Locked until %1$s</string>
     <string name="grace_detail">%1$d sec until re-lock · locked until %2$s</string>
-    <string name="game_hold_detail">Locks %1$d sec after you leave the game</string>
+    <string name="game_hold_detail">Locks %1$d sec after you leave game mode</string>
     <string name="game_countdown_detail">%1$d sec until lock · locked until %2$s</string>
     <string name="warning_detail">Locking in %1$d sec · starts at %2$s</string>
     <string name="locked_detail">%1$d sec per unlock · until %2$s</string>
@@ -147,8 +147,8 @@
     <string name="notification_locked_text">Locked until %1$s</string>
     <string name="notification_grace_title">Grace period</string>
     <string name="notification_grace_text">Re-locks in %1$d sec</string>
-    <string name="notification_game_hold_title">Game in progress</string>
-    <string name="notification_game_hold_text">Locks %1$d sec after you leave the game</string>
+    <string name="notification_game_hold_title">Game mode</string>
+    <string name="notification_game_hold_text">Locks %1$d sec after you leave game mode</string>
     <string name="notification_game_countdown_title">Locking soon</string>
     <string name="notification_game_countdown_text">Locking in %1$d sec</string>
     <string name="notification_whitelist_title">Whitelist active</string>
@@ -162,7 +162,7 @@
     <string name="overlay_grace_title">Re-locking in %1$d sec</string>
     <string name="overlay_grace_subtitle">%1$s left in this lock</string>
     <string name="overlay_game_title">Locking in %1$d sec</string>
-    <string name="overlay_game_subtitle">Game over</string>
+    <string name="overlay_game_subtitle">Game mode ended</string>
     <string name="overlay_whitelist_title">Whitelist %1$s left</string>
     <string name="overlay_whitelist_unlimited_title">Whitelist active</string>
     <string name="overlay_whitelist_subtitle">Whitelist apps only · until %1$s</string>

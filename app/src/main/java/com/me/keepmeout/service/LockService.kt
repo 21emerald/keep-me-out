@@ -78,7 +78,7 @@ class LockService : Service() {
     private var tickerRunning = false
     private var tickerScheduled = false
     private var lastForegroundPollElapsed = 0L
-    private var lastGamePollElapsed = 0L
+    private var lastGameModePollElapsed = 0L
     private var lastPolledPackage: String? = null
     private var verifyCoveredApp = false
     private var whitelistActive = false
@@ -89,6 +89,9 @@ class LockService : Service() {
 
     /** Deadline of the countdown shown after a game leaves the foreground; 0 while holding. */
     private var gameCountdownEndMillis = 0L
+
+    /** Remaining time stored when a game comes back and pauses the countdown. */
+    private var gameCountdownRemainingMillis = 0L
     private val gamePackageCache = HashMap<String, Boolean>()
     private var stoppingIntentionally = false
 
@@ -124,6 +127,9 @@ class LockService : Service() {
                         tickerRunning = false
                         return
                     }
+                    // The system game mode can end while the game stays in the foreground,
+                    // and can resume while the countdown is running.
+                    if (maybePollGameMode()) return
                     if (gameCountdownEndMillis > 0L) {
                         if (now >= gameCountdownEndMillis) {
                             performLock()
@@ -135,10 +141,7 @@ class LockService : Service() {
                         )
                         scheduleTick(250L)
                     } else {
-                        // Holding while the game is in the foreground. Poll the topmost
-                        // app as a fallback in case the window-state event is missed.
-                        val changed = maybePollGameForeground()
-                        if (!changed) scheduleTick(1000L)
+                        scheduleTick(1000L)
                     }
                 }
 
@@ -1060,7 +1063,12 @@ class LockService : Service() {
                     )
                 } else {
                     hideOverlay()
-                    notifications.showGameHold(AppPrefs.GAME_END_COUNTDOWN_SECONDS)
+                    val seconds = if (gameCountdownRemainingMillis > 0L) {
+                        ceil(gameCountdownRemainingMillis / 1000.0).toInt()
+                    } else {
+                        AppPrefs.GAME_END_COUNTDOWN_SECONDS
+                    }
+                    notifications.showGameHold(seconds)
                 }
             }
 
@@ -1204,6 +1212,8 @@ class LockService : Service() {
         tickerRunning = false
         tickerScheduled = false
         gameCountdownEndMillis = 0L
+        gameCountdownRemainingMillis = 0L
+        prefs.gameCountdownRemainingMillis = 0L
         if (graceEndElapsed > 0L || peekEndElapsed > 0L) alarms.cancelGraceSafety()
         graceEndElapsed = 0L
         graceEndWall = 0L
@@ -1260,15 +1270,18 @@ class LockService : Service() {
     }
 
     /**
-     * When a lock becomes due while a game is in the foreground, hold the lock back so it
-     * does not interrupt a round. Leaving the game starts the configured countdown and
-     * then locks. Entering a game again while the countdown runs cancels the countdown.
+     * When a lock becomes due while the system game mode is active, hold the lock back so
+     * it does not interrupt a round. Ending game mode starts the 30-second countdown;
+     * entering game mode again pauses it and keeps the remaining time.
+     *
+     * ColorOS/OnePlus publishes the system game mode state as a global setting. When that
+     * setting is unavailable (other ROMs), the foreground game app is used instead.
      */
     private fun beginGameHoldIfNeeded(): Boolean {
         if (!prefs.gameDeferralEnabled) return false
         if (!isScreenUnlocked()) return false
-        if (!isGamePackage(currentForegroundPackage())) return false
-        Log.d(TAG, "deferring lock: game in foreground")
+        if (!isInGameMode(currentForegroundPackage())) return false
+        Log.d(TAG, "deferring lock: game mode active")
         phase = LockPhase.GAME_HOLD
         gameCountdownEndMillis = 0L
         cancelGrace()
@@ -1277,15 +1290,28 @@ class LockService : Service() {
 
     private fun resumeGameHold(now: Long, initialEnd: Long) {
         phase = LockPhase.GAME_HOLD
+        if (initialEnd <= 0L && gameCountdownRemainingMillis == 0L) {
+            // Restore a paused countdown after the process was killed.
+            gameCountdownRemainingMillis = prefs.gameCountdownRemainingMillis
+        }
         if (!isScreenUnlocked()) {
             gameCountdownEndMillis = initialEnd
             return
         }
-        val inGame = isGamePackage(currentForegroundPackage())
+        val inGameMode = isInGameMode(currentForegroundPackage())
         when {
-            inGame -> gameCountdownEndMillis = 0L
+            inGameMode -> {
+                if (initialEnd > 0L) {
+                    pauseGameCountdown(now, initialEnd)
+                }
+                gameCountdownEndMillis = 0L
+            }
 
-            initialEnd > now -> gameCountdownEndMillis = initialEnd
+            initialEnd > now -> {
+                gameCountdownEndMillis = initialEnd
+                gameCountdownRemainingMillis = 0L
+                prefs.gameCountdownRemainingMillis = 0L
+            }
 
             initialEnd > 0L -> {
                 // The countdown expired while the app was not watching (e.g. the process
@@ -1298,13 +1324,22 @@ class LockService : Service() {
         }
     }
 
+    private fun pauseGameCountdown(now: Long, end: Long) {
+        gameCountdownRemainingMillis = (end - now).coerceAtLeast(0L)
+        prefs.gameCountdownRemainingMillis = gameCountdownRemainingMillis
+    }
+
     private fun startGameCountdown() {
         if (!prefs.gameDeferralEnabled) {
             performLock()
             return
         }
-        gameCountdownEndMillis = System.currentTimeMillis() +
-            AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
+        // Resume the remaining time if the countdown was paused by re-entering game mode.
+        val remaining = gameCountdownRemainingMillis.takeIf { it > 0L }
+            ?: AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
+        gameCountdownRemainingMillis = 0L
+        prefs.gameCountdownRemainingMillis = 0L
+        gameCountdownEndMillis = System.currentTimeMillis() + remaining
     }
 
     /**
@@ -1316,31 +1351,70 @@ class LockService : Service() {
             reconcile()
             return true
         }
-        // System UI, the dialer and the keyboard can appear on top during a call or while
-        // typing; they should not end the game hold.
+        val explicit = systemGameModeActive()
+        if (explicit != null) return applyGameModeState(explicit)
+        // Fallback for ROMs without a game mode setting: system UI, the dialer and the
+        // keyboard can appear on top during a call or while typing and must not end the
+        // game hold.
         if (isTransientSystemPackage(packageName)) return false
-        if (isGamePackage(packageName)) {
+        return applyGameModeState(isGamePackage(packageName))
+    }
+
+    /**
+     * Applies a fresh game-mode observation to the hold/countdown state.
+     * Returns true when the state changed (and therefore scheduled its own tick).
+     */
+    private fun applyGameModeState(inGameMode: Boolean): Boolean {
+        if (inGameMode) {
             if (gameCountdownEndMillis == 0L) return false
+            // Remember the remaining time so ending game mode again continues it
+            // instead of restarting from 30 seconds.
+            pauseGameCountdown(System.currentTimeMillis(), gameCountdownEndMillis)
             gameCountdownEndMillis = 0L
             hideOverlay()
             render()
             return true
         }
-        if (gameCountdownEndMillis == 0L) {
-            startGameCountdown()
-            render()
-            return true
-        }
-        return false
+        if (gameCountdownEndMillis > 0L) return false
+        startGameCountdown()
+        render()
+        return true
     }
 
-    private fun maybePollGameForeground(): Boolean {
-        if (phase != LockPhase.GAME_HOLD || gameCountdownEndMillis > 0L) return false
+    private fun maybePollGameMode(): Boolean {
+        if (phase != LockPhase.GAME_HOLD) return false
         val now = SystemClock.elapsedRealtime()
-        if (now - lastGamePollElapsed < 750L) return false
-        lastGamePollElapsed = now
+        if (now - lastGameModePollElapsed < 750L) return false
+        lastGameModePollElapsed = now
+        val explicit = systemGameModeActive()
+        if (explicit != null) return applyGameModeState(explicit)
         val pkg = currentForegroundPackage() ?: return false
-        return onGameHoldForeground(pkg)
+        if (isTransientSystemPackage(pkg)) return false
+        return applyGameModeState(isGamePackage(pkg))
+    }
+
+    /**
+     * Whether a game session is active. The system game mode setting is authoritative when
+     * it exists, because it also covers ending game mode while the game stays in the
+     * foreground. Otherwise the foreground game package is used.
+     */
+    private fun isInGameMode(foreground: String?): Boolean {
+        val explicit = systemGameModeActive()
+        if (explicit != null) return explicit
+        return isGamePackage(foreground)
+    }
+
+    private fun systemGameModeActive(): Boolean? {
+        val raw = try {
+            Settings.Global.getString(contentResolver, SETTING_GAME_MODE)
+        } catch (_: Exception) {
+            null
+        }
+        return when (raw?.trim()?.lowercase()) {
+            "1", "true" -> true
+            "0", "false" -> false
+            else -> null
+        }
     }
 
     private fun currentForegroundPackage(): String? {
@@ -1421,6 +1495,13 @@ class LockService : Service() {
     companion object {
         private const val TAG = "LockService"
         private const val REQUEST_WHITELIST_HOME = 3004
+
+        /**
+         * ColorOS/OnePlus system game mode state (1 while the system game mode is on).
+         * Kept as a best-effort signal; when it is absent the foreground game package is
+         * used instead.
+         */
+        private const val SETTING_GAME_MODE = "debug_gamemode_value"
 
         @Volatile
         var instance: LockService? = null

@@ -35,6 +35,19 @@ class AppPrefs(context: Context) {
         )
         set(value) = sp.edit().putBoolean(KEY_GAME_DEFERRAL_ENABLED, value).commit().let { }
 
+    /** Remaining post-game countdown while it is paused because a game came back. */
+    var gameCountdownRemainingMillis: Long
+        get() = sp.getLong(KEY_GAME_COUNTDOWN_REMAINING, 0L).coerceIn(
+            0L,
+            GAME_END_COUNTDOWN_SECONDS * 1000L,
+        )
+        set(value) = sp.edit()
+            .putLong(
+                KEY_GAME_COUNTDOWN_REMAINING,
+                value.coerceIn(0L, GAME_END_COUNTDOWN_SECONDS * 1000L),
+            )
+            .commit().let { }
+
     var whitelistPackages: Set<String>
         get() = parseStringSet(sp.getString(KEY_WHITELIST_PACKAGES, null))
         set(value) {
@@ -314,6 +327,7 @@ class AppPrefs(context: Context) {
         private const val KEY_POSTPONE_MINUTES = "postpone_minutes"
         private const val KEY_GAME_LOCK_DELAY = "game_lock_delay_seconds"
         private const val KEY_GAME_DEFERRAL_ENABLED = "game_deferral_enabled"
+        private const val KEY_GAME_COUNTDOWN_REMAINING = "game_countdown_remaining_millis"
         private const val KEY_WHITELIST_PACKAGES = "whitelist_packages_json"
         private const val KEY_WHITELIST_INITIALIZED = "whitelist_initialized"
         private const val KEY_WHITELIST_LIMIT_ENABLED = "whitelist_limit_enabled"

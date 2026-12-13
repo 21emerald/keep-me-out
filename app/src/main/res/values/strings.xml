@@ -19,7 +19,7 @@
     <string name="pre_lock_label">进入锁屏前倒计时</string>
     <string name="postpone_label">倒计时中可推迟</string>
     <string name="grace_label">解锁后允许使用</string>
-    <string name="game_deferral_label">游戏结束后倒计时</string>
+    <string name="game_deferral_label">游戏模式结束后倒计时</string>
     <string name="seconds_suffix">秒</string>
     <string name="save_settings">保存设置</string>
     <string name="postpone_action">推迟 %1$d 分钟</string>
@@ -91,8 +91,8 @@
     <string name="status_warning">即将锁屏</string>
     <string name="status_locked">锁屏中</string>
     <string name="status_grace">宽限使用中</string>
-    <string name="status_game_hold">等待游戏结束</string>
-    <string name="status_game_countdown">游戏已结束，即将锁屏</string>
+    <string name="status_game_hold">游戏模式中</string>
+    <string name="status_game_countdown">游戏模式已退出，即将锁屏</string>
     <string name="status_whitelist">白名单使用中</string>
     <string name="whitelist_detail">剩余 %1$s · 仅允许白名单应用 · 至 %2$s</string>
     <string name="whitelist_unlimited_detail">不限时 · 仅允许白名单应用 · 至 %1$s</string>
@@ -104,7 +104,7 @@
     <string name="lock_at">%1$s 开始锁屏</string>
     <string name="lock_until">锁屏至 %1$s</string>
     <string name="grace_detail">%1$d 秒后重新锁屏 · 锁屏至 %2$s</string>
-    <string name="game_hold_detail">退出游戏后倒计时 %1$d 秒再锁屏</string>
+    <string name="game_hold_detail">退出游戏模式后倒计时 %1$d 秒再锁屏</string>
     <string name="game_countdown_detail">%1$d 秒后锁屏 · 锁屏至 %2$s</string>
     <string name="warning_detail">%1$d 秒后锁屏 · %2$s 开始</string>
     <string name="locked_detail">每次解锁可用 %1$d 秒 · 至 %2$s</string>
@@ -146,8 +146,8 @@
     <string name="notification_locked_text">锁屏至 %1$s</string>
     <string name="notification_grace_title">宽限使用中</string>
     <string name="notification_grace_text">%1$d 秒后重新锁屏</string>
-    <string name="notification_game_hold_title">游戏进行中</string>
-    <string name="notification_game_hold_text">退出游戏后倒计时 %1$d 秒再锁屏</string>
+    <string name="notification_game_hold_title">游戏模式中</string>
+    <string name="notification_game_hold_text">退出游戏模式后倒计时 %1$d 秒再锁屏</string>
     <string name="notification_game_countdown_title">即将锁屏</string>
     <string name="notification_game_countdown_text">%1$d 秒后锁屏</string>
     <string name="notification_whitelist_title">白名单使用中</string>
@@ -161,7 +161,7 @@
     <string name="overlay_grace_title">%1$d 秒后重新锁屏</string>
     <string name="overlay_grace_subtitle">本次剩余 %1$s</string>
     <string name="overlay_game_title">%1$d 秒后锁屏</string>
-    <string name="overlay_game_subtitle">游戏已结束</string>
+    <string name="overlay_game_subtitle">游戏模式已退出</string>
     <string name="overlay_whitelist_title">白名单剩余 %1$s</string>
     <string name="overlay_whitelist_unlimited_title">白名单使用中</string>
     <string name="overlay_whitelist_subtitle">仅允许白名单应用 · 至 %1$s</string>

@@ -15,7 +15,7 @@ Keep Me Out is a small, personal Android app that helps you use your phone less 
 - **Warning before scheduled locks** — a floating countdown starts `preLockSeconds` before the configured start, and the phone locks at the start time.
 - **Postpone the countdown** — during the warning countdown, postpone the lock by N minutes (configurable under **Lock settings**) from the notification or the app. The countdown disappears and only reappears `preLockSeconds` before the new time, then locks. The session still ends at the original end time. A postponed **Lock now** session can still be cancelled from the status card or the notification while its countdown is hidden.
 - **Re-enable inside the window** — if a schedule is turned on again while its own time window is already running, the countdown starts immediately instead of waiting for the next occurrence.
-- **Game deferral** — if a lock becomes due while a game is in the foreground, the lock is held back instead of interrupting the round. Once you leave the game, a 30-second countdown runs and then the phone locks; re-entering a game during the countdown cancels it. Turn it off with the **Countdown after a game ends** switch under **Lock settings**.
+- **Game mode deferral** — if a lock becomes due while the system game mode is active, the lock is held back instead of interrupting the round. When game mode ends, a 30-second countdown runs and then the phone locks (even if the game app is still in the foreground); entering game mode again pauses the countdown, and ending it continues the remaining time. The state is read from the system game mode setting on ColorOS/OnePlus ROMs; on other ROMs a game app in the foreground is used instead. Turn it off with the **Countdown after game mode ends** switch under **Lock settings**.
 - **Survives swiping the app away** — the foreground service is revived by the system-bound accessibility service and a watchdog alarm after the app task is removed from recents, so an active lock session keeps re-locking. Force Stop in system settings still stops the app unless device admin is active.
 - **Unlock grace** — every unlock during an active lock gives `graceSeconds` of use, then the phone locks again. This repeats until the session ends.
 - **Whitelist page** — after unlocking during a lock session, a page opens automatically and shows only the whitelisted apps. Tap an app to open it; leaving that app returns to the whitelist page and restarts the grace countdown. The page closes when the lock session ends.
@@ -87,7 +87,7 @@ For the first test, use short values: pre-lock **10 s**, grace **5 s**, and lock
 ### Lock now
 
 1. Enter the lock duration in minutes (for example, 29).
-2. Optionally adjust **Countdown before locking**, **Allowed use after unlock**, **Countdown after a game ends**, and the emergency whitelist.
+2. Optionally adjust **Countdown before locking**, **Allowed use after unlock**, **Countdown after game mode ends**, and the emergency whitelist.
 3. Tap **Start**.
 4. The floating countdown appears. At zero, the real system lock screen is shown.
 5. Each unlock grants the grace period and opens the whitelist page.
@@ -111,7 +111,7 @@ If you postpone a **Lock now** countdown, the floating countdown is hidden for a
 - Choose **Weekly** and select days, or **One-time** and pick a date plus start/end times.
 - If the end time is earlier than the start time, the window ends on the next day.
 - A warning appears `preLockSeconds` before the start; the phone locks at the start time.
-- If a game is in the foreground at the start time, the lock is held until you leave the game; the post-game countdown then runs and the phone locks.
+- If the system game mode is active at the start time, the lock is held until game mode ends; the post-game-mode countdown then runs and the phone locks.
 - During the warning, **Cancel this lock** skips that occurrence; the schedule remains.
 - During the warning, **Postpone N min** (also available from the notification) pushes the lock back. The countdown disappears and reappears before the new time; the session still ends at the original end time.
 - If the schedule is turned on again while its time window is already running, the countdown starts immediately.
@@ -134,7 +134,7 @@ Tap **Language** and choose **中文** or **English**. The choice is stored by A
 - At the end time, the app stops re-locking but **cannot unlock the phone automatically**. Unlock it normally.
 - Once locked, changing or deleting schedules/settings does not shorten the current session.
 - One-time schedules are cleaned from both saved data and the task list.
-- Game deferral uses the game flag/category declared by the game app. A game that does not declare it is treated like any other app, so the phone locks at the start time.
+- Game mode deferral follows the system game mode state when the ROM exposes it (ColorOS/OnePlus use the `debug_gamemode_value` global setting). On ROMs without that setting, the game flag/category declared by the foreground app is used; a game that does not declare it is treated like any other app.
 - While the game hold is active the session end time does not move; if the session ends before you leave the game, it simply ends without locking again.
 - The status bar shows the system alarm icon because exact alarms use `setAlarmClock`.
 - The service is a foreground service; exact alarms and a battery whitelist keep it reliable.
