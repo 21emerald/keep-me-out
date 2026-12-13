@@ -136,8 +136,8 @@ class NotificationController(private val service: Service) {
         post(builder.build())
     }
 
-    /** The game left the foreground; the phone locks when this countdown ends. */
-    fun showGameCountdown(endMillis: Long, seconds: Int) {
+    /** The game left game mode; the phone locks when this countdown ends. */
+    fun showGameCountdown(endMillis: Long, seconds: Int, postponeMinutes: Int) {
         val builder = baseBuilder(
             service.getString(R.string.notification_game_countdown_title),
             service.getString(R.string.notification_game_countdown_text, seconds),
@@ -146,6 +146,20 @@ class NotificationController(private val service: Service) {
             .setWhen(endMillis)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(service, R.drawable.ic_notification),
+                    service.getString(R.string.notification_postpone, postponeMinutes),
+                    postponeGamePendingIntent(),
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(service, R.drawable.ic_cancel),
+                    service.getString(R.string.notification_cancel),
+                    cancelGamePendingIntent(),
+                ).build()
+            )
         post(builder.build())
     }
 
@@ -232,6 +246,28 @@ class NotificationController(private val service: Service) {
         return PendingIntent.getForegroundService(
             service,
             3002,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun postponeGamePendingIntent(): PendingIntent {
+        val intent = Intent(service, LockService::class.java)
+            .setAction(ServiceActions.ACTION_POSTPONE_GAME_HOLD)
+        return PendingIntent.getForegroundService(
+            service,
+            3006,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun cancelGamePendingIntent(): PendingIntent {
+        val intent = Intent(service, LockService::class.java)
+            .setAction(ServiceActions.ACTION_CANCEL_GAME_HOLD)
+        return PendingIntent.getForegroundService(
+            service,
+            3007,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

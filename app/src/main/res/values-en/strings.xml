@@ -25,6 +25,7 @@
     <string name="postpone_action">Postpone %1$d min</string>
     <string name="postpone_action_default">Postpone lock</string>
     <string name="postpone_applied">Lock postponed by %1$d min</string>
+    <string name="cancel_game_lock_applied">This lock has been cancelled</string>
 
     <string name="section_whitelist">Emergency whitelist</string>
     <string name="whitelist_apps_label">App whitelist</string>

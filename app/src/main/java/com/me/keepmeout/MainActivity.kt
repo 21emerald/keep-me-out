@@ -155,10 +155,22 @@ class MainActivity : Activity() {
 
         startManualButton.setOnClickListener { startManualClicked() }
         cancelWarningButton.setOnClickListener {
-            startLockService(ServiceActions.ACTION_CANCEL_WARNING)
+            startLockService(
+                if (prefs.phase == LockPhase.GAME_HOLD) {
+                    ServiceActions.ACTION_CANCEL_GAME_HOLD
+                } else {
+                    ServiceActions.ACTION_CANCEL_WARNING
+                }
+            )
         }
         postponeWarningButton.setOnClickListener {
-            startLockService(ServiceActions.ACTION_POSTPONE_WARNING)
+            startLockService(
+                if (prefs.phase == LockPhase.GAME_HOLD) {
+                    ServiceActions.ACTION_POSTPONE_GAME_HOLD
+                } else {
+                    ServiceActions.ACTION_POSTPONE_WARNING
+                }
+            )
         }
         exitLockButton.setOnClickListener {
             startLockService(ServiceActions.ACTION_EXIT_LOCK_SESSION)
@@ -306,6 +318,7 @@ class MainActivity : Activity() {
                         seconds,
                         TimeText.full(this, prefs.stateActiveUntilMillis),
                     )
+                    showCancel = true
                 } else {
                     statusTitle.setText(R.string.status_game_hold)
                     val holdMillis = prefs.gameCountdownRemainingMillis

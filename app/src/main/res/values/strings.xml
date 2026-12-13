@@ -25,6 +25,7 @@
     <string name="postpone_action">推迟 %1$d 分钟</string>
     <string name="postpone_action_default">推迟锁屏</string>
     <string name="postpone_applied">本次锁屏已推迟 %1$d 分钟</string>
+    <string name="cancel_game_lock_applied">本次锁屏已取消</string>
 
     <string name="section_whitelist">紧急白名单</string>
     <string name="whitelist_apps_label">应用白名单</string>

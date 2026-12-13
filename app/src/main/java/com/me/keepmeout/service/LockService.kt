@@ -79,6 +79,7 @@ class LockService : Service() {
     private var tickerScheduled = false
     private var lastForegroundPollElapsed = 0L
     private var lastGameModePollElapsed = 0L
+    private var lastGameNotificationElapsed = 0L
     private var lastPolledPackage: String? = null
     private var verifyCoveredApp = false
     private var whitelistActive = false
@@ -136,9 +137,9 @@ class LockService : Service() {
                             render()
                             return
                         }
-                        showGameCountdownOverlay(
-                            (gameCountdownEndMillis - now).coerceAtLeast(0L)
-                        )
+                        val remaining = (gameCountdownEndMillis - now).coerceAtLeast(0L)
+                        showGameCountdownOverlay(remaining)
+                        maybeRefreshGameNotification(remaining)
                         scheduleTick(250L)
                     } else {
                         scheduleTick(1000L)
@@ -339,6 +340,10 @@ class LockService : Service() {
             ServiceActions.ACTION_CANCEL_WARNING -> cancelWarning()
 
             ServiceActions.ACTION_POSTPONE_WARNING -> postponeWarning()
+
+            ServiceActions.ACTION_POSTPONE_GAME_HOLD -> postponeGameHold()
+
+            ServiceActions.ACTION_CANCEL_GAME_HOLD -> cancelGameHold()
 
             ServiceActions.ACTION_EXIT_LOCK_SESSION -> exitLockSession()
 
@@ -1060,6 +1065,7 @@ class LockService : Service() {
                     notifications.showGameCountdown(
                         gameCountdownEndMillis,
                         ceil(remaining / 1000.0).toInt(),
+                        prefs.postponeMinutes,
                     )
                 } else {
                     hideOverlay()
@@ -1340,6 +1346,79 @@ class LockService : Service() {
         gameCountdownRemainingMillis = 0L
         prefs.gameCountdownRemainingMillis = 0L
         gameCountdownEndMillis = System.currentTimeMillis() + remaining
+    }
+
+    /** Refresh the static notification text; ColorOS does not render the chronometer. */
+    private fun maybeRefreshGameNotification(remainingMillis: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastGameNotificationElapsed < 1000L) return
+        lastGameNotificationElapsed = now
+        notifications.showGameCountdown(
+            gameCountdownEndMillis,
+            ceil(remainingMillis / 1000.0).toInt(),
+            prefs.postponeMinutes,
+        )
+    }
+
+    /**
+     * Push the post-game countdown back by the configured minutes. The lock still ends at
+     * the session end; if the postponed time would run past it, the session end is extended
+     * just enough for the postponement to mean something.
+     */
+    private fun postponeGameHold() {
+        if (phase != LockPhase.GAME_HOLD || gameCountdownEndMillis <= 0L) {
+            // The service may have been restarted; reconcile and retry once.
+            reconcile()
+            if (phase != LockPhase.GAME_HOLD || gameCountdownEndMillis <= 0L) return
+        }
+        val minutes = prefs.postponeMinutes
+        val now = System.currentTimeMillis()
+        val newDeadline = maxOf(gameCountdownEndMillis, now) + minutes * 60_000L
+        gameCountdownEndMillis = newDeadline
+        val minimumEnd = newDeadline + 60_000L
+        if (activeUntilMillis < minimumEnd) {
+            prefs.extendCommitted(minimumEnd)
+            activeUntilMillis = prefs.committedEndMillis ?: minimumEnd
+        }
+        lastGameNotificationElapsed = 0L
+        Toast.makeText(this, getString(R.string.postpone_applied, minutes), Toast.LENGTH_SHORT).show()
+        Log.d(TAG, "postponed game countdown by $minutes min; locking at $newDeadline")
+        reconcile()
+    }
+
+    /** Cancel the current session from the post-game countdown (release builds included). */
+    private fun cancelGameHold() {
+        if (phase != LockPhase.GAME_HOLD) {
+            reconcile()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val snapshot = ScheduleCalculator.snapshot(
+            schedules = prefs.schedules,
+            manualStartMillis = prefs.manualStartMillis,
+            manualEndMillis = prefs.manualEndMillis,
+            committedEndMillis = prefs.committedEndMillis,
+            suppressedStarts = prefs.suppressedStarts(),
+            preLockSeconds = prefs.preLockSeconds,
+            nowMillis = now,
+            zone = ZoneId.systemDefault(),
+        )
+        if (snapshot.active) {
+            removeCanceledOneOffs(snapshot.activeWindowStarts)
+            prefs.addSuppressedStarts(snapshot.activeWindowStarts)
+        }
+        prefs.clearManual()
+        prefs.clearCommitted()
+        phase = LockPhase.IDLE
+        activeUntilMillis = 0L
+        warningStartMillis = 0L
+        warningWindowStarts = emptySet()
+        cancelGrace()
+        hideOverlay()
+        lastError = ""
+        Toast.makeText(this, R.string.cancel_game_lock_applied, Toast.LENGTH_SHORT).show()
+        Log.d(TAG, "cancelled game countdown session")
+        reconcile()
     }
 
     /**
