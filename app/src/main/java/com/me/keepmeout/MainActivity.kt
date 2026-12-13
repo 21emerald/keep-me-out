@@ -321,13 +321,10 @@ class MainActivity : Activity() {
                     showCancel = true
                 } else {
                     statusTitle.setText(R.string.status_game_hold)
-                    val holdMillis = prefs.gameCountdownRemainingMillis
-                    val holdSeconds = if (holdMillis > 0L) {
-                        ceil(holdMillis / 1000.0).toInt()
-                    } else {
-                        AppPrefs.GAME_END_COUNTDOWN_SECONDS
-                    }
-                    detail = getString(R.string.game_hold_detail, holdSeconds)
+                    detail = getString(
+                        R.string.game_hold_detail,
+                        AppPrefs.GAME_END_COUNTDOWN_SECONDS,
+                    )
                 }
             }
         }

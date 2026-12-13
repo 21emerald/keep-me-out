@@ -88,11 +88,8 @@ class LockService : Service() {
     private var peekEndElapsed = 0L
     private var peekEndWall = 0L
 
-    /** Deadline of the countdown shown after a game leaves the foreground; 0 while holding. */
+    /** Deadline of the countdown shown after a game leaves game mode; 0 while holding. */
     private var gameCountdownEndMillis = 0L
-
-    /** Remaining time stored when a game comes back and pauses the countdown. */
-    private var gameCountdownRemainingMillis = 0L
     private val gamePackageCache = HashMap<String, Boolean>()
     private var stoppingIntentionally = false
 
@@ -1069,12 +1066,7 @@ class LockService : Service() {
                     )
                 } else {
                     hideOverlay()
-                    val seconds = if (gameCountdownRemainingMillis > 0L) {
-                        ceil(gameCountdownRemainingMillis / 1000.0).toInt()
-                    } else {
-                        AppPrefs.GAME_END_COUNTDOWN_SECONDS
-                    }
-                    notifications.showGameHold(seconds)
+                    notifications.showGameHold(AppPrefs.GAME_END_COUNTDOWN_SECONDS)
                 }
             }
 
@@ -1218,8 +1210,6 @@ class LockService : Service() {
         tickerRunning = false
         tickerScheduled = false
         gameCountdownEndMillis = 0L
-        gameCountdownRemainingMillis = 0L
-        prefs.gameCountdownRemainingMillis = 0L
         if (graceEndElapsed > 0L || peekEndElapsed > 0L) alarms.cancelGraceSafety()
         graceEndElapsed = 0L
         graceEndWall = 0L
@@ -1296,28 +1286,14 @@ class LockService : Service() {
 
     private fun resumeGameHold(now: Long, initialEnd: Long) {
         phase = LockPhase.GAME_HOLD
-        if (initialEnd <= 0L && gameCountdownRemainingMillis == 0L) {
-            // Restore a paused countdown after the process was killed.
-            gameCountdownRemainingMillis = prefs.gameCountdownRemainingMillis
-        }
         if (!isScreenUnlocked()) {
             gameCountdownEndMillis = initialEnd
             return
         }
-        val inGameMode = isInGameMode(currentForegroundPackage())
         when {
-            inGameMode -> {
-                if (initialEnd > 0L) {
-                    pauseGameCountdown(now, initialEnd)
-                }
-                gameCountdownEndMillis = 0L
-            }
-
-            initialEnd > now -> {
-                gameCountdownEndMillis = initialEnd
-                gameCountdownRemainingMillis = 0L
-                prefs.gameCountdownRemainingMillis = 0L
-            }
+            // A countdown that has started is one-way: opening the game again (which turns
+            // game mode back on) must not pause it.
+            initialEnd > now -> gameCountdownEndMillis = initialEnd
 
             initialEnd > 0L -> {
                 // The countdown expired while the app was not watching (e.g. the process
@@ -1326,13 +1302,10 @@ class LockService : Service() {
                 performLock()
             }
 
+            isInGameMode(currentForegroundPackage()) -> gameCountdownEndMillis = 0L
+
             else -> startGameCountdown()
         }
-    }
-
-    private fun pauseGameCountdown(now: Long, end: Long) {
-        gameCountdownRemainingMillis = (end - now).coerceAtLeast(0L)
-        prefs.gameCountdownRemainingMillis = gameCountdownRemainingMillis
     }
 
     private fun startGameCountdown() {
@@ -1340,12 +1313,8 @@ class LockService : Service() {
             performLock()
             return
         }
-        // Resume the remaining time if the countdown was paused by re-entering game mode.
-        val remaining = gameCountdownRemainingMillis.takeIf { it > 0L }
-            ?: AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
-        gameCountdownRemainingMillis = 0L
-        prefs.gameCountdownRemainingMillis = 0L
-        gameCountdownEndMillis = System.currentTimeMillis() + remaining
+        gameCountdownEndMillis = System.currentTimeMillis() +
+            AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
     }
 
     /** Refresh the static notification text; ColorOS does not render the chronometer. */
@@ -1430,6 +1399,8 @@ class LockService : Service() {
             reconcile()
             return true
         }
+        // A running countdown is one-way; foreground/game-mode changes do not pause it.
+        if (gameCountdownEndMillis > 0L) return false
         val explicit = systemGameModeActive()
         if (explicit != null) return applyGameModeState(explicit)
         // Fallback for ROMs without a game mode setting: system UI, the dialer and the
@@ -1440,21 +1411,13 @@ class LockService : Service() {
     }
 
     /**
-     * Applies a fresh game-mode observation to the hold/countdown state.
-     * Returns true when the state changed (and therefore scheduled its own tick).
+     * Applies a fresh game-mode observation to the hold state. Returns true when the hold
+     * state changed (and therefore scheduled its own tick). A countdown that already runs
+     * is never paused by entering game mode again.
      */
     private fun applyGameModeState(inGameMode: Boolean): Boolean {
-        if (inGameMode) {
-            if (gameCountdownEndMillis == 0L) return false
-            // Remember the remaining time so ending game mode again continues it
-            // instead of restarting from 30 seconds.
-            pauseGameCountdown(System.currentTimeMillis(), gameCountdownEndMillis)
-            gameCountdownEndMillis = 0L
-            hideOverlay()
-            render()
-            return true
-        }
         if (gameCountdownEndMillis > 0L) return false
+        if (inGameMode) return false
         startGameCountdown()
         render()
         return true
@@ -1462,6 +1425,8 @@ class LockService : Service() {
 
     private fun maybePollGameMode(): Boolean {
         if (phase != LockPhase.GAME_HOLD) return false
+        // Only the hold needs polling; the countdown runs to its deadline regardless.
+        if (gameCountdownEndMillis > 0L) return false
         val now = SystemClock.elapsedRealtime()
         if (now - lastGameModePollElapsed < 750L) return false
         lastGameModePollElapsed = now
