@@ -2,6 +2,7 @@ package com.me.keepmeout
 
 import com.me.keepmeout.data.Schedule
 import com.me.keepmeout.data.ScheduleType
+import com.me.keepmeout.schedule.Countdown
 import com.me.keepmeout.schedule.ScheduleCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -284,6 +285,46 @@ class ScheduleCalculatorTest {
         )
         assertTrue(active.active)
         assertEquals(end, active.activeUntilMillis)
+    }
+
+    @Test
+    fun restartedOccurrenceWarnsInFullThenLocksUntilTheOriginalEnd() {
+        val task = weekly(allDays(), 23 * 60, 7 * 60)
+        // The countdown was cut short and the start has already passed when the app notices.
+        val discovered = at(date, 23, 0, 5)
+        val active = snapshot(task, discovered)
+        assertTrue(active.active)
+
+        val window = Countdown.restartedWindow(discovered, 30, active.activeUntilMillis)
+        val restarted = ScheduleCalculator.snapshot(
+            schedules = listOf(task),
+            manualStartMillis = window.startMillis,
+            manualEndMillis = window.endMillis,
+            committedEndMillis = null,
+            suppressedStarts = active.activeWindowStarts,
+            preLockSeconds = 30,
+            nowMillis = discovered,
+            zone = zone,
+        )
+        assertFalse(restarted.active)
+        assertEquals(discovered + 30_000L, restarted.warningStartMillis)
+        assertTrue(Countdown.isFull(restarted.warningStartMillis!!, discovered, 30))
+        assertEquals(at(date.plusDays(1), 7, 0), restarted.warningWindowEndMillis)
+        // The restarted countdown is already showing; the next alarm is tomorrow's warning.
+        assertEquals(at(date.plusDays(1), 22, 59, 30), restarted.nextWarningMillis)
+
+        val locked = ScheduleCalculator.snapshot(
+            schedules = listOf(task),
+            manualStartMillis = window.startMillis,
+            manualEndMillis = window.endMillis,
+            committedEndMillis = null,
+            suppressedStarts = active.activeWindowStarts,
+            preLockSeconds = 30,
+            nowMillis = window.startMillis,
+            zone = zone,
+        )
+        assertTrue(locked.active)
+        assertEquals(at(date.plusDays(1), 7, 0), locked.activeUntilMillis)
     }
 
     private fun snapshot(task: Schedule, now: Long): ScheduleCalculator.Snapshot =

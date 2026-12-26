@@ -30,6 +30,7 @@ import com.me.keepmeout.data.LockPhase
 import com.me.keepmeout.data.Schedule
 import com.me.keepmeout.data.ScheduleType
 import com.me.keepmeout.schedule.AlarmScheduler
+import com.me.keepmeout.schedule.Countdown
 import com.me.keepmeout.schedule.ScheduleCalculator
 import com.me.keepmeout.ui.NotificationController
 import com.me.keepmeout.ui.OverlayController
@@ -90,6 +91,18 @@ class LockService : Service() {
 
     /** Deadline of the countdown shown after a game leaves game mode; 0 while holding. */
     private var gameCountdownEndMillis = 0L
+
+    /**
+     * True while the pre-lock countdown has been on screen without interruption since it still
+     * had its whole length left. Only such a countdown may end in a lock; any other one starts
+     * over, so the full countdown is always shown before the phone locks. It is deliberately
+     * not persisted: a countdown that was interrupted by the process being killed has to be
+     * shown again in full.
+     */
+    private var warningCountdownComplete = false
+
+    /** The same for the countdown shown after a game leaves game mode. */
+    private var gameCountdownComplete = false
     private val gamePackageCache = HashMap<String, Boolean>()
     private var stoppingIntentionally = false
 
@@ -100,6 +113,7 @@ class LockService : Service() {
             when (phase) {
                 LockPhase.WARNING -> {
                     val now = System.currentTimeMillis()
+                    if (ensureFullWarningCountdown(now)) return
                     if (now >= warningStartMillis) {
                         reconcile()
                         return
@@ -121,7 +135,9 @@ class LockService : Service() {
                     if (!isScreenUnlocked()) {
                         // The screen is off or the keyguard is showing. resumeGameHold is
                         // called again from USER_PRESENT; no need to poll while locked.
+                        // A countdown that went off screen has to be shown in full again.
                         hideOverlay()
+                        gameCountdownComplete = false
                         tickerRunning = false
                         return
                     }
@@ -130,6 +146,10 @@ class LockService : Service() {
                     if (maybePollGameMode()) return
                     if (gameCountdownEndMillis > 0L) {
                         if (now >= gameCountdownEndMillis) {
+                            if (!gameCountdownComplete) {
+                                restartGameCountdown(now)
+                                return
+                            }
                             performLock()
                             render()
                             return
@@ -522,8 +542,16 @@ class LockService : Service() {
                     if (!isScreenUnlocked()) {
                         phase = LockPhase.LOCKED
                         cancelGrace()
-                    } else if (!beginGameHoldIfNeeded()) {
-                        performLock()
+                        warningCountdownComplete = false
+                    } else if (ensureFullWarningCountdown(now)) {
+                        // The countdown was not on screen for its whole length; it has been
+                        // started over instead of locking on what was left of it.
+                        return
+                    } else {
+                        warningCountdownComplete = false
+                        if (!beginGameHoldIfNeeded()) {
+                            performLock()
+                        }
                     }
                 }
 
@@ -543,9 +571,13 @@ class LockService : Service() {
 
                             beginGameHoldIfNeeded() -> Unit
 
+                            // A missed scheduled start (the process was dead when it came
+                            // due) must not lock without warning: show the full countdown
+                            // first. With pre-lock = 0 there is nothing to show.
+                            restartCountdown(now) -> return
+
                             else -> {
-                                // A brand-new session start (manual pre-lock = 0 or a missed
-                                // scheduled start) should lock immediately.
+                                // A brand-new session start with pre-lock = 0 locks immediately.
                                 performLock()
                             }
                         }
@@ -567,14 +599,19 @@ class LockService : Service() {
             activeUntilMillis = 0L
             gameCountdownEndMillis = 0L
             if (snapshot.warningStartMillis != null) {
+                if (warningStartMillis != snapshot.warningStartMillis) {
+                    warningCountdownComplete = false
+                }
                 phase = LockPhase.WARNING
                 warningStartMillis = snapshot.warningStartMillis
                 warningWindowStarts = snapshot.warningWindowStarts
                 cancelGrace()
+                if (ensureFullWarningCountdown(now)) return
             } else {
                 phase = LockPhase.IDLE
                 warningStartMillis = 0L
                 warningWindowStarts = emptySet()
+                warningCountdownComplete = false
                 cancelGrace()
             }
         }
@@ -701,6 +738,72 @@ class LockService : Service() {
     }
 
     /**
+     * The pre-lock countdown may only end in a lock when it was on screen for its whole
+     * length. Call this before showing it and before locking on it. When that is not the case
+     * (the process was killed and came back, the screen was locked in between, or the app
+     * learned about the lock late) the countdown is started over and true is returned, so the
+     * caller must stop.
+     */
+    private fun ensureFullWarningCountdown(now: Long): Boolean {
+        if (phase != LockPhase.WARNING) return false
+        if (!isScreenUnlocked()) {
+            // Nothing is on screen while the phone is locked, so nothing has been shown yet.
+            warningCountdownComplete = false
+            return false
+        }
+        if (warningCountdownComplete) return false
+        if (Countdown.isFull(warningStartMillis, now, prefs.preLockSeconds)) {
+            warningCountdownComplete = true
+            return false
+        }
+        return restartCountdown(now)
+    }
+
+    /**
+     * Replaces the occurrence that is due (or about to be) with a window that starts one whole
+     * pre-lock countdown from now and keeps the original end, then reconciles. Returns false
+     * when there is no countdown to show (pre-lock is 0) or nothing is pending.
+     */
+    private fun restartCountdown(now: Long): Boolean {
+        if (prefs.preLockSeconds <= 0) return false
+        val snapshot = lastSnapshot ?: return false
+        if (!snapshot.active && snapshot.warningWindowStarts.isEmpty()) return false
+        val manualStart = prefs.manualStartMillis
+        val windowStarts = if (snapshot.active) {
+            snapshot.activeWindowStarts
+        } else {
+            snapshot.warningWindowStarts
+        }
+        val scheduleStarts = windowStarts.filterTo(LinkedHashSet()) { it != manualStart }
+        val window = Countdown.restartedWindow(
+            now,
+            prefs.preLockSeconds,
+            if (snapshot.active) snapshot.activeUntilMillis else snapshot.warningWindowEndMillis,
+        )
+        if (scheduleStarts.isNotEmpty()) {
+            prefs.addSuppressedStarts(scheduleStarts)
+            // This lock came from a scheduled task; it cannot be cancelled while its
+            // countdown is hidden (the task's own occurrence was suppressed instead).
+            prefs.postponeFromManual = false
+        }
+        prefs.manualStartMillis = window.startMillis
+        prefs.manualEndMillis = window.endMillis
+        // The session has not started yet; it is committed again when the countdown ends.
+        prefs.clearCommitted()
+        phase = LockPhase.IDLE
+        activeUntilMillis = 0L
+        warningStartMillis = 0L
+        warningWindowStarts = emptySet()
+        warningCountdownComplete = false
+        cancelGrace()
+        hideOverlay()
+        lastError = ""
+        Log.d(TAG, "countdown was not on screen in full; restarting it to lock at ${window.startMillis}")
+        reconcile()
+        return true
+    }
+
+    /**
      * A schedule enabled while its own occurrence is already running used to stay idle
      * until the next occurrence. Turn that into an immediate countdown that locks until
      * the end of the current occurrence.
@@ -794,7 +897,7 @@ class LockService : Service() {
         }
         when (phase) {
             LockPhase.GRACE -> Unit
-            LockPhase.WARNING -> render()
+            LockPhase.WARNING -> if (!ensureFullWarningCountdown(now)) render()
             LockPhase.GAME_HOLD -> {
                 if (isSessionActive(now)) {
                     handler.removeCallbacks(gameHoldResumeRunnable)
@@ -980,6 +1083,9 @@ class LockService : Service() {
 
     private fun onScreenOff() {
         hideOverlay()
+        // A countdown that goes off screen has to be shown in full again before it may lock.
+        warningCountdownComplete = false
+        gameCountdownComplete = false
         if (phase == LockPhase.GRACE) {
             if (whitelistActive) {
                 pauseWhitelistWindow()
@@ -1047,8 +1153,17 @@ class LockService : Service() {
             }
 
             LockPhase.WARNING -> {
-                if (isScreenUnlocked()) showWarningOverlay() else hideOverlay()
-                notifications.showWarning(warningStartMillis, prefs.postponeMinutes)
+                // An incomplete countdown is never shown: it is started over first.
+                if (warningCountdownComplete && isScreenUnlocked()) {
+                    showWarningOverlay()
+                } else {
+                    hideOverlay()
+                }
+                if (warningCountdownComplete) {
+                    notifications.showWarning(warningStartMillis, prefs.postponeMinutes)
+                } else {
+                    notifications.showIdle(nextStartMillis.takeIf { it > now })
+                }
             }
 
             LockPhase.GAME_HOLD -> {
@@ -1210,6 +1325,7 @@ class LockService : Service() {
         tickerRunning = false
         tickerScheduled = false
         gameCountdownEndMillis = 0L
+        gameCountdownComplete = false
         if (graceEndElapsed > 0L || peekEndElapsed > 0L) alarms.cancelGraceSafety()
         graceEndElapsed = 0L
         graceEndWall = 0L
@@ -1267,8 +1383,9 @@ class LockService : Service() {
 
     /**
      * When a lock becomes due while the system game mode is active, hold the lock back so
-     * it does not interrupt a round. Ending game mode starts the 30-second countdown;
-     * entering game mode again pauses it and keeps the remaining time.
+     * it does not interrupt a round. Ending game mode starts the 30-second countdown, which
+     * runs to its end even if the game is opened again. A countdown that was not on screen
+     * for its whole length starts over (see [resumeGameHold]).
      *
      * ColorOS/OnePlus publishes the system game mode state as a global setting. When that
      * setting is unavailable (other ROMs), the foreground game app is used instead.
@@ -1288,18 +1405,25 @@ class LockService : Service() {
         phase = LockPhase.GAME_HOLD
         if (!isScreenUnlocked()) {
             gameCountdownEndMillis = initialEnd
+            gameCountdownComplete = false
+            return
+        }
+        if (!prefs.gameDeferralEnabled) {
+            // The switch was turned off while the lock was being held.
+            lockAfterGameHold(now)
             return
         }
         when {
-            // A countdown that has started is one-way: opening the game again (which turns
-            // game mode back on) must not pause it.
-            initialEnd > now -> gameCountdownEndMillis = initialEnd
+            // A countdown that has been on screen for its whole length keeps running, and is
+            // one-way: opening the game again (which turns game mode back on) must not pause it.
+            initialEnd > now && gameCountdownComplete -> gameCountdownEndMillis = initialEnd
 
+            // Any other countdown was cut short (the process was killed, the screen was
+            // locked, or it ran out while the app was not watching). Never finish on what is
+            // left of it; show the whole countdown again instead.
             initialEnd > 0L -> {
-                // The countdown expired while the app was not watching (e.g. the process
-                // was killed); finish the lock now.
-                gameCountdownEndMillis = initialEnd
-                performLock()
+                Log.d(TAG, "game countdown was not on screen in full; starting over")
+                startGameCountdown()
             }
 
             isInGameMode(currentForegroundPackage()) -> gameCountdownEndMillis = 0L
@@ -1308,13 +1432,41 @@ class LockService : Service() {
         }
     }
 
-    private fun startGameCountdown() {
-        if (!prefs.gameDeferralEnabled) {
-            performLock()
-            return
-        }
+    /**
+     * Starts the countdown that follows a game hold. Returns false when game deferral has been
+     * switched off meanwhile; the caller then ends the hold through [lockAfterGameHold].
+     */
+    private fun startGameCountdown(): Boolean {
+        if (!prefs.gameDeferralEnabled) return false
         gameCountdownEndMillis = System.currentTimeMillis() +
             AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
+        gameCountdownComplete = true
+        return true
+    }
+
+    /**
+     * Shows the post-game countdown again from its first second, because it was not on screen
+     * for its whole length and must not end in a lock on what is left of it.
+     */
+    private fun restartGameCountdown(now: Long) {
+        Log.d(TAG, "game countdown was not on screen in full; starting over")
+        if (startGameCountdown()) {
+            render()
+        } else {
+            lockAfterGameHold(now)
+        }
+    }
+
+    /**
+     * Ends a game hold when no post-game countdown can be shown because game deferral was
+     * switched off meanwhile. The lock still waits for a full pre-lock countdown. Returns true
+     * because the hold state always changes here.
+     */
+    private fun lockAfterGameHold(now: Long): Boolean {
+        if (restartCountdown(now)) return true
+        performLock()
+        render()
+        return true
     }
 
     /** Refresh the static notification text; ColorOS does not render the chronometer. */
@@ -1418,7 +1570,9 @@ class LockService : Service() {
     private fun applyGameModeState(inGameMode: Boolean): Boolean {
         if (gameCountdownEndMillis > 0L) return false
         if (inGameMode) return false
-        startGameCountdown()
+        if (!startGameCountdown()) {
+            return lockAfterGameHold(System.currentTimeMillis())
+        }
         render()
         return true
     }
