@@ -10,7 +10,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -79,8 +78,6 @@ class LockService : Service() {
     private var tickerRunning = false
     private var tickerScheduled = false
     private var lastForegroundPollElapsed = 0L
-    private var lastGameModePollElapsed = 0L
-    private var lastGameNotificationElapsed = 0L
     private var lastPolledPackage: String? = null
     private var verifyCoveredApp = false
     private var whitelistActive = false
@@ -88,9 +85,6 @@ class LockService : Service() {
     private var peekActive = false
     private var peekEndElapsed = 0L
     private var peekEndWall = 0L
-
-    /** Deadline of the countdown shown after a game leaves game mode; 0 while holding. */
-    private var gameCountdownEndMillis = 0L
 
     /**
      * True while the pre-lock countdown has been on screen without interruption since it still
@@ -100,10 +94,6 @@ class LockService : Service() {
      * shown again in full.
      */
     private var warningCountdownComplete = false
-
-    /** The same for the countdown shown after a game leaves game mode. */
-    private var gameCountdownComplete = false
-    private val gamePackageCache = HashMap<String, Boolean>()
     private var stoppingIntentionally = false
 
     private val ticker = object : Runnable {
@@ -124,43 +114,6 @@ class LockService : Service() {
                         hideOverlay()
                     }
                     scheduleTick(250L)
-                }
-
-                LockPhase.GAME_HOLD -> {
-                    val now = System.currentTimeMillis()
-                    if (activeUntilMillis > 0 && now >= activeUntilMillis) {
-                        reconcile()
-                        return
-                    }
-                    if (!isScreenUnlocked()) {
-                        // The screen is off or the keyguard is showing. resumeGameHold is
-                        // called again from USER_PRESENT; no need to poll while locked.
-                        // A countdown that went off screen has to be shown in full again.
-                        hideOverlay()
-                        gameCountdownComplete = false
-                        tickerRunning = false
-                        return
-                    }
-                    // The system game mode can end while the game stays in the foreground,
-                    // and can resume while the countdown is running.
-                    if (maybePollGameMode()) return
-                    if (gameCountdownEndMillis > 0L) {
-                        if (now >= gameCountdownEndMillis) {
-                            if (!gameCountdownComplete) {
-                                restartGameCountdown(now)
-                                return
-                            }
-                            performLock()
-                            render()
-                            return
-                        }
-                        val remaining = (gameCountdownEndMillis - now).coerceAtLeast(0L)
-                        showGameCountdownOverlay(remaining)
-                        maybeRefreshGameNotification(remaining)
-                        scheduleTick(250L)
-                    } else {
-                        scheduleTick(1000L)
-                    }
                 }
 
                 LockPhase.GRACE -> {
@@ -258,21 +211,6 @@ class LockService : Service() {
     }
 
     /**
-     * After unlocking, the game's window may need a moment to come back to the front.
-     * Re-check the hold shortly after USER_PRESENT so the game resuming does not look
-     * like the user having left it.
-     */
-    private val gameHoldResumeRunnable = Runnable {
-        if (phase != LockPhase.GAME_HOLD) return@Runnable
-        if (!isSessionActive(System.currentTimeMillis())) {
-            reconcile()
-            return@Runnable
-        }
-        resumeGameHold(System.currentTimeMillis(), gameCountdownEndMillis)
-        render()
-    }
-
-    /**
      * Android 14+ lets the sender explicitly allow a PendingIntent to start an activity
      * from the background. OEM launchers (ColorOS/OriginOS) are stricter than stock
      * Android, so use this path where it is available.
@@ -358,10 +296,6 @@ class LockService : Service() {
 
             ServiceActions.ACTION_POSTPONE_WARNING -> postponeWarning()
 
-            ServiceActions.ACTION_POSTPONE_GAME_HOLD -> postponeGameHold()
-
-            ServiceActions.ACTION_CANCEL_GAME_HOLD -> cancelGameHold()
-
             ServiceActions.ACTION_EXIT_LOCK_SESSION -> exitLockSession()
 
             ServiceActions.ACTION_GRACE_EXPIRED -> {
@@ -410,7 +344,6 @@ class LockService : Service() {
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(showWhitelistHomeRunnable)
         handler.removeCallbacks(verifyWhitelistHomeRunnable)
-        handler.removeCallbacks(gameHoldResumeRunnable)
         if (receiverRegistered) {
             try {
                 unregisterReceiver(screenReceiver)
@@ -446,9 +379,8 @@ class LockService : Service() {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
         // Snapshot persisted state before this pass rewrites it. It is used to restore an
-        // active session or a pending game hold after the app process was killed.
+        // active session after the app process was killed.
         val previousPhase = prefs.phase
-        val persistedLockAt = prefs.stateLockAtMillis
 
         val previousSchedules = prefs.schedules
         val suppressed = prefs.suppressedStarts()
@@ -501,8 +433,7 @@ class LockService : Service() {
             // phase starts as IDLE. Detect that from the last published phase so we grant a
             // grace countdown instead of immediately re-locking the user's unlock.
             val wasAlreadyActive = previousPhase == LockPhase.LOCKED ||
-                previousPhase == LockPhase.GRACE ||
-                previousPhase == LockPhase.GAME_HOLD
+                previousPhase == LockPhase.GRACE
 
             when (phase) {
                 LockPhase.GRACE -> {
@@ -549,27 +480,14 @@ class LockService : Service() {
                         return
                     } else {
                         warningCountdownComplete = false
-                        if (!beginGameHoldIfNeeded()) {
-                            performLock()
-                        }
+                        performLock()
                     }
-                }
-
-                LockPhase.GAME_HOLD -> {
-                    // Screen-on or a periodic reconcile while already holding.
-                    resumeGameHold(now, gameCountdownEndMillis)
                 }
 
                 LockPhase.IDLE -> {
                     if (isScreenUnlocked()) {
                         when {
-                            // The process was killed while holding for a game; restore it.
-                            previousPhase == LockPhase.GAME_HOLD ->
-                                resumeGameHold(now, persistedLockAt)
-
                             wasAlreadyActive -> startGrace()
-
-                            beginGameHoldIfNeeded() -> Unit
 
                             // A missed scheduled start (the process was dead when it came
                             // due) must not lock without warning: show the full countdown
@@ -581,11 +499,6 @@ class LockService : Service() {
                                 performLock()
                             }
                         }
-                    } else if (previousPhase == LockPhase.GAME_HOLD) {
-                        // The process restarted while the screen was locked during a game
-                        // hold. Keep the hold and decide again at USER_PRESENT.
-                        phase = LockPhase.GAME_HOLD
-                        gameCountdownEndMillis = persistedLockAt
                     } else {
                         phase = LockPhase.LOCKED
                         cancelGrace()
@@ -597,7 +510,6 @@ class LockService : Service() {
                 performLock()
             }
             activeUntilMillis = 0L
-            gameCountdownEndMillis = 0L
             if (snapshot.warningStartMillis != null) {
                 if (warningStartMillis != snapshot.warningStartMillis) {
                     warningCountdownComplete = false
@@ -898,15 +810,6 @@ class LockService : Service() {
         when (phase) {
             LockPhase.GRACE -> Unit
             LockPhase.WARNING -> if (!ensureFullWarningCountdown(now)) render()
-            LockPhase.GAME_HOLD -> {
-                if (isSessionActive(now)) {
-                    handler.removeCallbacks(gameHoldResumeRunnable)
-                    handler.postDelayed(gameHoldResumeRunnable, 500L)
-                } else {
-                    reconcile()
-                    return
-                }
-            }
 
             LockPhase.LOCKED, LockPhase.IDLE -> {
                 if (isSessionActive(now)) {
@@ -1085,7 +988,6 @@ class LockService : Service() {
         hideOverlay()
         // A countdown that goes off screen has to be shown in full again before it may lock.
         warningCountdownComplete = false
-        gameCountdownComplete = false
         if (phase == LockPhase.GRACE) {
             if (whitelistActive) {
                 pauseWhitelistWindow()
@@ -1163,25 +1065,6 @@ class LockService : Service() {
                     notifications.showWarning(warningStartMillis, prefs.postponeMinutes)
                 } else {
                     notifications.showIdle(nextStartMillis.takeIf { it > now })
-                }
-            }
-
-            LockPhase.GAME_HOLD -> {
-                if (gameCountdownEndMillis > 0L) {
-                    val remaining = (gameCountdownEndMillis - now).coerceAtLeast(0L)
-                    if (isScreenUnlocked()) {
-                        showGameCountdownOverlay(remaining)
-                    } else {
-                        hideOverlay()
-                    }
-                    notifications.showGameCountdown(
-                        gameCountdownEndMillis,
-                        ceil(remaining / 1000.0).toInt(),
-                        prefs.postponeMinutes,
-                    )
-                } else {
-                    hideOverlay()
-                    notifications.showGameHold(AppPrefs.GAME_END_COUNTDOWN_SECONDS)
                 }
             }
 
@@ -1273,14 +1156,6 @@ class LockService : Service() {
         )
     }
 
-    private fun showGameCountdownOverlay(remainingMillis: Long) {
-        val seconds = ceil(remainingMillis.coerceAtLeast(0L) / 1000.0).toInt()
-        showOverlay(
-            getString(R.string.overlay_game_title, seconds),
-            getString(R.string.overlay_game_subtitle),
-        )
-    }
-
     private fun showWhitelistOverlay(remainingMillis: Long) {
         showOverlay(
             getString(
@@ -1306,7 +1181,6 @@ class LockService : Service() {
 
     private fun startTickerIfNeeded() {
         tickerRunning = phase == LockPhase.WARNING ||
-            phase == LockPhase.GAME_HOLD ||
             (phase == LockPhase.GRACE && peekActive) ||
             (phase == LockPhase.GRACE && whitelistActive && !whitelistUnlimited)
         if (!tickerRunning) {
@@ -1324,8 +1198,6 @@ class LockService : Service() {
         handler.removeCallbacks(ticker)
         tickerRunning = false
         tickerScheduled = false
-        gameCountdownEndMillis = 0L
-        gameCountdownComplete = false
         if (graceEndElapsed > 0L || peekEndElapsed > 0L) alarms.cancelGraceSafety()
         graceEndElapsed = 0L
         graceEndWall = 0L
@@ -1364,10 +1236,6 @@ class LockService : Service() {
      */
     fun onForegroundPackage(packageName: String?) {
         if (packageName.isNullOrBlank()) return
-        if (phase == LockPhase.GAME_HOLD) {
-            onGameHoldForeground(packageName)
-            return
-        }
         if (phase != LockPhase.GRACE) return
         if (peekActive) {
             if (prefs.sessionWhitelistPackages.contains(packageName)) {
@@ -1381,259 +1249,6 @@ class LockService : Service() {
         startPeekAfterWhitelist()
     }
 
-    /**
-     * When a lock becomes due while the system game mode is active, hold the lock back so
-     * it does not interrupt a round. Ending game mode starts the 30-second countdown, which
-     * runs to its end even if the game is opened again. A countdown that was not on screen
-     * for its whole length starts over (see [resumeGameHold]).
-     *
-     * ColorOS/OnePlus publishes the system game mode state as a global setting. When that
-     * setting is unavailable (other ROMs), the foreground game app is used instead.
-     */
-    private fun beginGameHoldIfNeeded(): Boolean {
-        if (!prefs.gameDeferralEnabled) return false
-        if (!isScreenUnlocked()) return false
-        if (!isInGameMode(currentForegroundPackage())) return false
-        Log.d(TAG, "deferring lock: game mode active")
-        phase = LockPhase.GAME_HOLD
-        gameCountdownEndMillis = 0L
-        cancelGrace()
-        return true
-    }
-
-    private fun resumeGameHold(now: Long, initialEnd: Long) {
-        phase = LockPhase.GAME_HOLD
-        if (!isScreenUnlocked()) {
-            gameCountdownEndMillis = initialEnd
-            gameCountdownComplete = false
-            return
-        }
-        if (!prefs.gameDeferralEnabled) {
-            // The switch was turned off while the lock was being held.
-            lockAfterGameHold(now)
-            return
-        }
-        when {
-            // A countdown that has been on screen for its whole length keeps running, and is
-            // one-way: opening the game again (which turns game mode back on) must not pause it.
-            initialEnd > now && gameCountdownComplete -> gameCountdownEndMillis = initialEnd
-
-            // Any other countdown was cut short (the process was killed, the screen was
-            // locked, or it ran out while the app was not watching). Never finish on what is
-            // left of it; show the whole countdown again instead.
-            initialEnd > 0L -> {
-                Log.d(TAG, "game countdown was not on screen in full; starting over")
-                startGameCountdown()
-            }
-
-            isInGameMode(currentForegroundPackage()) -> gameCountdownEndMillis = 0L
-
-            else -> startGameCountdown()
-        }
-    }
-
-    /**
-     * Starts the countdown that follows a game hold. Returns false when game deferral has been
-     * switched off meanwhile; the caller then ends the hold through [lockAfterGameHold].
-     */
-    private fun startGameCountdown(): Boolean {
-        if (!prefs.gameDeferralEnabled) return false
-        gameCountdownEndMillis = System.currentTimeMillis() +
-            AppPrefs.GAME_END_COUNTDOWN_SECONDS * 1000L
-        gameCountdownComplete = true
-        return true
-    }
-
-    /**
-     * Shows the post-game countdown again from its first second, because it was not on screen
-     * for its whole length and must not end in a lock on what is left of it.
-     */
-    private fun restartGameCountdown(now: Long) {
-        Log.d(TAG, "game countdown was not on screen in full; starting over")
-        if (startGameCountdown()) {
-            render()
-        } else {
-            lockAfterGameHold(now)
-        }
-    }
-
-    /**
-     * Ends a game hold when no post-game countdown can be shown because game deferral was
-     * switched off meanwhile. The lock still waits for a full pre-lock countdown. Returns true
-     * because the hold state always changes here.
-     */
-    private fun lockAfterGameHold(now: Long): Boolean {
-        if (restartCountdown(now)) return true
-        performLock()
-        render()
-        return true
-    }
-
-    /** Refresh the static notification text; ColorOS does not render the chronometer. */
-    private fun maybeRefreshGameNotification(remainingMillis: Long) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastGameNotificationElapsed < 1000L) return
-        lastGameNotificationElapsed = now
-        notifications.showGameCountdown(
-            gameCountdownEndMillis,
-            ceil(remainingMillis / 1000.0).toInt(),
-            prefs.postponeMinutes,
-        )
-    }
-
-    /**
-     * Push the post-game countdown back by the configured minutes. The lock still ends at
-     * the session end; if the postponed time would run past it, the session end is extended
-     * just enough for the postponement to mean something.
-     */
-    private fun postponeGameHold() {
-        if (phase != LockPhase.GAME_HOLD || gameCountdownEndMillis <= 0L) {
-            // The service may have been restarted; reconcile and retry once.
-            reconcile()
-            if (phase != LockPhase.GAME_HOLD || gameCountdownEndMillis <= 0L) return
-        }
-        val minutes = prefs.postponeMinutes
-        val now = System.currentTimeMillis()
-        val newDeadline = maxOf(gameCountdownEndMillis, now) + minutes * 60_000L
-        gameCountdownEndMillis = newDeadline
-        val minimumEnd = newDeadline + 60_000L
-        if (activeUntilMillis < minimumEnd) {
-            prefs.extendCommitted(minimumEnd)
-            activeUntilMillis = prefs.committedEndMillis ?: minimumEnd
-        }
-        lastGameNotificationElapsed = 0L
-        Toast.makeText(this, getString(R.string.postpone_applied, minutes), Toast.LENGTH_SHORT).show()
-        Log.d(TAG, "postponed game countdown by $minutes min; locking at $newDeadline")
-        reconcile()
-    }
-
-    /** Cancel the current session from the post-game countdown (release builds included). */
-    private fun cancelGameHold() {
-        if (phase != LockPhase.GAME_HOLD) {
-            reconcile()
-            return
-        }
-        val now = System.currentTimeMillis()
-        val snapshot = ScheduleCalculator.snapshot(
-            schedules = prefs.schedules,
-            manualStartMillis = prefs.manualStartMillis,
-            manualEndMillis = prefs.manualEndMillis,
-            committedEndMillis = prefs.committedEndMillis,
-            suppressedStarts = prefs.suppressedStarts(),
-            preLockSeconds = prefs.preLockSeconds,
-            nowMillis = now,
-            zone = ZoneId.systemDefault(),
-        )
-        if (snapshot.active) {
-            removeCanceledOneOffs(snapshot.activeWindowStarts)
-            prefs.addSuppressedStarts(snapshot.activeWindowStarts)
-        }
-        prefs.clearManual()
-        prefs.clearCommitted()
-        phase = LockPhase.IDLE
-        activeUntilMillis = 0L
-        warningStartMillis = 0L
-        warningWindowStarts = emptySet()
-        cancelGrace()
-        hideOverlay()
-        lastError = ""
-        Toast.makeText(this, R.string.cancel_game_lock_applied, Toast.LENGTH_SHORT).show()
-        Log.d(TAG, "cancelled game countdown session")
-        reconcile()
-    }
-
-    /**
-     * Returns true when the hold state changed (and therefore scheduled its own tick).
-     */
-    private fun onGameHoldForeground(packageName: String): Boolean {
-        if (phase != LockPhase.GAME_HOLD) return false
-        if (!isSessionActive(System.currentTimeMillis())) {
-            reconcile()
-            return true
-        }
-        // A running countdown is one-way; foreground/game-mode changes do not pause it.
-        if (gameCountdownEndMillis > 0L) return false
-        val explicit = systemGameModeActive()
-        if (explicit != null) return applyGameModeState(explicit)
-        // Fallback for ROMs without a game mode setting: system UI, the dialer and the
-        // keyboard can appear on top during a call or while typing and must not end the
-        // game hold.
-        if (isTransientSystemPackage(packageName)) return false
-        return applyGameModeState(isGamePackage(packageName))
-    }
-
-    /**
-     * Applies a fresh game-mode observation to the hold state. Returns true when the hold
-     * state changed (and therefore scheduled its own tick). A countdown that already runs
-     * is never paused by entering game mode again.
-     */
-    private fun applyGameModeState(inGameMode: Boolean): Boolean {
-        if (gameCountdownEndMillis > 0L) return false
-        if (inGameMode) return false
-        if (!startGameCountdown()) {
-            return lockAfterGameHold(System.currentTimeMillis())
-        }
-        render()
-        return true
-    }
-
-    private fun maybePollGameMode(): Boolean {
-        if (phase != LockPhase.GAME_HOLD) return false
-        // Only the hold needs polling; the countdown runs to its deadline regardless.
-        if (gameCountdownEndMillis > 0L) return false
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastGameModePollElapsed < 750L) return false
-        lastGameModePollElapsed = now
-        val explicit = systemGameModeActive()
-        if (explicit != null) return applyGameModeState(explicit)
-        val pkg = currentForegroundPackage() ?: return false
-        if (isTransientSystemPackage(pkg)) return false
-        return applyGameModeState(isGamePackage(pkg))
-    }
-
-    /**
-     * Whether a game session is active. The system game mode setting is authoritative when
-     * it exists, because it also covers ending game mode while the game stays in the
-     * foreground. Otherwise the foreground game package is used.
-     */
-    private fun isInGameMode(foreground: String?): Boolean {
-        val explicit = systemGameModeActive()
-        if (explicit != null) return explicit
-        return isGamePackage(foreground)
-    }
-
-    private fun systemGameModeActive(): Boolean? {
-        val raw = try {
-            Settings.Global.getString(contentResolver, SETTING_GAME_MODE)
-        } catch (_: Exception) {
-            null
-        }
-        return when (raw?.trim()?.lowercase()) {
-            "1", "true" -> true
-            "0", "false" -> false
-            else -> null
-        }
-    }
-
-    private fun currentForegroundPackage(): String? {
-        val accessibility = LockAccessibilityService.instance ?: return null
-        return accessibility.currentForegroundPackage()
-            ?: LockAccessibilityService.lastForegroundPackage
-    }
-
-    private fun isGamePackage(pkg: String?): Boolean {
-        if (pkg.isNullOrBlank() || pkg == packageName) return false
-        return gamePackageCache.getOrPut(pkg) {
-            try {
-                val info = packageManager.getApplicationInfo(pkg, 0)
-                (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
-                    info.category == ApplicationInfo.CATEGORY_GAME
-            } catch (_: Exception) {
-                false
-            }
-        }
-    }
-
     private fun isTransientSystemPackage(pkg: String): Boolean {
         if (pkg == "android" || pkg == "com.android.systemui") return true
         if (pkg == dialerPackage || pkg == inputMethodPackage) return true
@@ -1642,11 +1257,7 @@ class LockService : Service() {
 
     private fun publishState() {
         prefs.phase = phase
-        prefs.stateLockAtMillis = if (phase == LockPhase.GAME_HOLD) {
-            gameCountdownEndMillis
-        } else {
-            warningStartMillis
-        }
+        prefs.stateLockAtMillis = warningStartMillis
         prefs.stateActiveUntilMillis = activeUntilMillis
         prefs.stateGraceEndElapsed = if (peekActive) peekEndElapsed else graceEndElapsed
         prefs.statePeekActive = peekActive
@@ -1693,13 +1304,6 @@ class LockService : Service() {
     companion object {
         private const val TAG = "LockService"
         private const val REQUEST_WHITELIST_HOME = 3004
-
-        /**
-         * ColorOS/OnePlus system game mode state (1 while the system game mode is on).
-         * Kept as a best-effort signal; when it is absent the foreground game package is
-         * used instead.
-         */
-        private const val SETTING_GAME_MODE = "debug_gamemode_value"
 
         @Volatile
         var instance: LockService? = null

@@ -61,7 +61,6 @@ class MainActivity : Activity() {
     private lateinit var preLockInput: EditText
     private lateinit var postponeInput: EditText
     private lateinit var peekInput: EditText
-    private lateinit var gameDeferralSwitch: Switch
     private lateinit var saveSettingsButton: Button
     private lateinit var whitelistPickerButton: Button
     private lateinit var whitelistLimitSwitch: Switch
@@ -119,7 +118,6 @@ class MainActivity : Activity() {
         preLockInput = findViewById(R.id.preLockInput)
         postponeInput = findViewById(R.id.postponeInput)
         peekInput = findViewById(R.id.peekInput)
-        gameDeferralSwitch = findViewById(R.id.gameDeferralSwitch)
         saveSettingsButton = findViewById(R.id.saveSettingsButton)
         whitelistPickerButton = findViewById(R.id.whitelistPickerButton)
         whitelistLimitSwitch = findViewById(R.id.whitelistLimitSwitch)
@@ -140,7 +138,6 @@ class MainActivity : Activity() {
         preLockInput.setText(prefs.preLockSeconds.toString())
         postponeInput.setText(prefs.postponeMinutes.toString())
         peekInput.setText(prefs.graceSeconds.toString())
-        gameDeferralSwitch.isChecked = prefs.gameDeferralEnabled
         whitelistLimitSwitch.isChecked = prefs.whitelistLimitEnabled
         protectionSwitch.isChecked = prefs.uninstallProtection
         setupWhitelistDuration()
@@ -155,22 +152,10 @@ class MainActivity : Activity() {
 
         startManualButton.setOnClickListener { startManualClicked() }
         cancelWarningButton.setOnClickListener {
-            startLockService(
-                if (prefs.phase == LockPhase.GAME_HOLD) {
-                    ServiceActions.ACTION_CANCEL_GAME_HOLD
-                } else {
-                    ServiceActions.ACTION_CANCEL_WARNING
-                }
-            )
+            startLockService(ServiceActions.ACTION_CANCEL_WARNING)
         }
         postponeWarningButton.setOnClickListener {
-            startLockService(
-                if (prefs.phase == LockPhase.GAME_HOLD) {
-                    ServiceActions.ACTION_POSTPONE_GAME_HOLD
-                } else {
-                    ServiceActions.ACTION_POSTPONE_WARNING
-                }
-            )
+            startLockService(ServiceActions.ACTION_POSTPONE_WARNING)
         }
         exitLockButton.setOnClickListener {
             startLockService(ServiceActions.ACTION_EXIT_LOCK_SESSION)
@@ -307,26 +292,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-
-            LockPhase.GAME_HOLD -> {
-                val countdownEnd = prefs.stateLockAtMillis
-                if (countdownEnd > now) {
-                    statusTitle.setText(R.string.status_game_countdown)
-                    val seconds = ceil((countdownEnd - now).coerceAtLeast(0L) / 1000.0).toInt()
-                    detail = getString(
-                        R.string.game_countdown_detail,
-                        seconds,
-                        TimeText.full(this, prefs.stateActiveUntilMillis),
-                    )
-                    showCancel = true
-                } else {
-                    statusTitle.setText(R.string.status_game_hold)
-                    detail = getString(
-                        R.string.game_hold_detail,
-                        AppPrefs.GAME_END_COUNTDOWN_SECONDS,
-                    )
-                }
-            }
         }
 
         if (error.isNotEmpty()) {
@@ -347,8 +312,7 @@ class MainActivity : Activity() {
         exitLockButton.visibility = if (
             BuildConfig.DEBUG && (
                 phase == LockPhase.LOCKED ||
-                    phase == LockPhase.GRACE ||
-                    phase == LockPhase.GAME_HOLD
+                    phase == LockPhase.GRACE
                 )
         ) {
             View.VISIBLE
@@ -359,7 +323,6 @@ class MainActivity : Activity() {
         preLockInput.isEnabled = canEditSettings
         postponeInput.isEnabled = canEditSettings
         peekInput.isEnabled = canEditSettings
-        gameDeferralSwitch.isEnabled = canEditSettings
         saveSettingsButton.isEnabled = canEditSettings
         whitelistPickerButton.isEnabled = canEditSettings
         whitelistLimitSwitch.isEnabled = canEditSettings
@@ -759,7 +722,6 @@ class MainActivity : Activity() {
         prefs.preLockSeconds = preLock
         prefs.postponeMinutes = postpone
         prefs.graceSeconds = peek
-        prefs.gameDeferralEnabled = gameDeferralSwitch.isChecked
         prefs.whitelistLimitEnabled = limitEnabled
         prefs.whitelistLimitSeconds = whitelistSeconds
         prefs.uninstallProtection = protectionEnabled
