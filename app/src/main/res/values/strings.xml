@@ -86,6 +86,10 @@
     <string name="no_tasks">还没有定时任务。</string>
     <string name="footer_note">结束时间到达后应用只停止重新锁屏，不会自动解锁手机；正常解锁即可。</string>
 
+    <string name="usage_today">今日使用（4:00 起）：%1$s</string>
+    <string name="usage_duration">%1$d时%2$02d分%3$02d秒</string>
+    <string name="notification_with_usage">%1$s · 今日使用 %2$s</string>
+
     <string name="status_idle">当前未锁屏</string>
     <string name="status_warning">即将锁屏</string>
     <string name="status_locked">锁屏中</string>

@@ -45,4 +45,13 @@ object TimeText {
         val seconds = totalSeconds % 60
         return "%d:%02d".format(minutes, seconds)
     }
+
+    /** Usage duration with hours, minutes and seconds, e.g. "1时02分03秒". */
+    fun usageDuration(context: Context, totalSeconds: Long): String {
+        val seconds = totalSeconds.coerceAtLeast(0L)
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val remainder = seconds % 60
+        return context.getString(R.string.usage_duration, hours, minutes, remainder)
+    }
 }

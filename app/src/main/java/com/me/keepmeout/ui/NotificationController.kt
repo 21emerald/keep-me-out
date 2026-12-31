@@ -13,6 +13,7 @@ import com.me.keepmeout.R
 import com.me.keepmeout.WhitelistHomeActivity
 import com.me.keepmeout.service.LockService
 import com.me.keepmeout.service.ServiceActions
+import com.me.keepmeout.usage.UsageTracker
 import com.me.keepmeout.util.TimeText
 
 class NotificationController(private val service: Service) {
@@ -24,11 +25,13 @@ class NotificationController(private val service: Service) {
     }
 
     fun showIdle(nextStartMillis: Long?, showCancelAction: Boolean = false) {
-        val text = if (nextStartMillis != null) {
-            service.getString(R.string.notification_idle_text, TimeText.full(service, nextStartMillis))
-        } else {
-            service.getString(R.string.notification_no_tasks)
-        }
+        val text = withUsage(
+            if (nextStartMillis != null) {
+                service.getString(R.string.notification_idle_text, TimeText.full(service, nextStartMillis))
+            } else {
+                service.getString(R.string.notification_no_tasks)
+            }
+        )
         val builder = baseBuilder(service.getString(R.string.notification_idle_title), text)
         if (showCancelAction) {
             builder.addAction(
@@ -45,7 +48,7 @@ class NotificationController(private val service: Service) {
     fun showWarning(startMillis: Long, postponeMinutes: Int) {
         val builder = baseBuilder(
             service.getString(R.string.notification_warning_title),
-            service.getString(R.string.notification_warning_text, TimeText.full(service, startMillis)),
+            withUsage(service.getString(R.string.notification_warning_text, TimeText.full(service, startMillis))),
         )
         builder.setShowWhen(true)
             .setWhen(startMillis)
@@ -71,7 +74,7 @@ class NotificationController(private val service: Service) {
     fun showLocked(activeUntilMillis: Long) {
         val builder = baseBuilder(
             service.getString(R.string.notification_locked_title),
-            service.getString(R.string.notification_locked_text, TimeText.full(service, activeUntilMillis)),
+            withUsage(service.getString(R.string.notification_locked_text, TimeText.full(service, activeUntilMillis))),
         )
         builder.setShowWhen(true)
             .setWhen(activeUntilMillis)
@@ -84,7 +87,7 @@ class NotificationController(private val service: Service) {
     fun showGrace(graceEndWallMillis: Long, graceSeconds: Int) {
         val builder = baseBuilder(
             service.getString(R.string.notification_grace_title),
-            service.getString(R.string.notification_grace_text, graceSeconds),
+            withUsage(service.getString(R.string.notification_grace_text, graceSeconds)),
         )
         builder.setShowWhen(true)
             .setWhen(graceEndWallMillis)
@@ -101,10 +104,12 @@ class NotificationController(private val service: Service) {
     ) {
         val builder = baseBuilder(
             service.getString(R.string.notification_whitelist_title),
-            service.getString(
-                R.string.notification_whitelist_text,
-                TimeText.remaining(remainingMillis),
-                TimeText.full(service, activeUntilMillis),
+            withUsage(
+                service.getString(
+                    R.string.notification_whitelist_text,
+                    TimeText.remaining(remainingMillis),
+                    TimeText.full(service, activeUntilMillis),
+                )
             ),
         )
         builder.setShowWhen(true)
@@ -118,9 +123,11 @@ class NotificationController(private val service: Service) {
     fun showWhitelistUnlimited(activeUntilMillis: Long) {
         val builder = baseBuilder(
             service.getString(R.string.notification_whitelist_title),
-            service.getString(
-                R.string.notification_whitelist_unlimited_text,
-                TimeText.full(service, activeUntilMillis),
+            withUsage(
+                service.getString(
+                    R.string.notification_whitelist_unlimited_text,
+                    TimeText.full(service, activeUntilMillis),
+                )
             ),
         )
         addWhitelistAction(builder)
@@ -163,6 +170,9 @@ class NotificationController(private val service: Service) {
         }
     }
 
+    private fun withUsage(text: String): String =
+        service.getString(R.string.notification_with_usage, text, UsageTracker.todayText(service))
+
     private fun baseBuilder(title: String, text: String): Notification.Builder {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(service, CHANNEL_ID)
@@ -173,6 +183,7 @@ class NotificationController(private val service: Service) {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(contentPendingIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)

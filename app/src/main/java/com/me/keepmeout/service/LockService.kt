@@ -33,6 +33,8 @@ import com.me.keepmeout.schedule.Countdown
 import com.me.keepmeout.schedule.ScheduleCalculator
 import com.me.keepmeout.ui.NotificationController
 import com.me.keepmeout.ui.OverlayController
+import com.me.keepmeout.usage.UsageDay
+import com.me.keepmeout.usage.UsageTracker
 import com.me.keepmeout.util.PermissionState
 import com.me.keepmeout.util.TimeText
 import java.time.ZoneId
@@ -95,6 +97,9 @@ class LockService : Service() {
      */
     private var warningCountdownComplete = false
     private var stoppingIntentionally = false
+    private var usageTickerRunning = false
+    private var usageTickerScheduled = false
+    private var lastNotifiedUsageSeconds = -1L
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -163,6 +168,48 @@ class LockService : Service() {
         if (tickerScheduled) return
         tickerScheduled = true
         handler.postDelayed(ticker, delayMillis)
+    }
+
+    /**
+     * Refreshes the notification whenever the displayed usage second or statistics day
+     * changes. While the screen is unlocked the usage runs, so it ticks every second;
+     * while locked it sleeps until the next 4:00 reset (screen events wake it sooner).
+     */
+    private val usageTicker = object : Runnable {
+        override fun run() {
+            usageTickerScheduled = false
+            if (!usageTickerRunning) return
+            if (UsageTracker.todaySeconds() != lastNotifiedUsageSeconds) {
+                postNotification()
+            }
+            scheduleUsageTick()
+        }
+    }
+
+    private fun startUsageTicker() {
+        usageTickerRunning = true
+        if (!usageTickerScheduled) scheduleUsageTick()
+    }
+
+    private fun wakeUsageTicker() {
+        if (!usageTickerRunning) return
+        handler.removeCallbacks(usageTicker)
+        usageTickerScheduled = true
+        handler.postDelayed(usageTicker, 250L)
+    }
+
+    private fun scheduleUsageTick() {
+        if (!usageTickerRunning) return
+        handler.removeCallbacks(usageTicker)
+        usageTickerScheduled = true
+        handler.postDelayed(usageTicker, usageTickDelay())
+    }
+
+    private fun usageTickDelay(): Long {
+        if (isScreenUnlocked()) return 300L
+        val now = System.currentTimeMillis()
+        val untilReset = UsageDay.nextBucketStart(now) - now
+        return (untilReset + 300L).coerceIn(1_000L, 24L * 60 * 60 * 1000)
     }
 
     private val showWhitelistHomeRunnable = Runnable {
@@ -257,6 +304,7 @@ class LockService : Service() {
                 Intent.ACTION_SCREEN_OFF -> onScreenOff()
                 Intent.ACTION_SCREEN_ON -> onScreenOn()
             }
+            wakeUsageTicker()
         }
     }
 
@@ -271,9 +319,11 @@ class LockService : Service() {
         devicePolicy = getSystemService(DevicePolicyManager::class.java)
         stoppingIntentionally = false
         instance = this
+        UsageTracker.attach(this)
 
         // Start foreground immediately so a startForegroundService() caller never times out.
         notifications.showIdle(null)
+        startUsageTicker()
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_USER_PRESENT)
@@ -342,8 +392,11 @@ class LockService : Service() {
         tickerRunning = false
         tickerScheduled = false
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(usageTicker)
         handler.removeCallbacks(showWhitelistHomeRunnable)
         handler.removeCallbacks(verifyWhitelistHomeRunnable)
+        usageTickerRunning = false
+        usageTickerScheduled = false
         if (receiverRegistered) {
             try {
                 unregisterReceiver(screenReceiver)
@@ -1044,15 +1097,15 @@ class LockService : Service() {
     }
 
     private fun render() {
-        val now = System.currentTimeMillis()
+        renderOverlay()
+        postNotification()
+        publishState()
+        startTickerIfNeeded()
+    }
+
+    private fun renderOverlay() {
         when (phase) {
-            LockPhase.IDLE -> {
-                hideOverlay()
-                notifications.showIdle(
-                    nextStartMillis.takeIf { it > now },
-                    canCancelPostponedManualLock(now),
-                )
-            }
+            LockPhase.IDLE -> hideOverlay()
 
             LockPhase.WARNING -> {
                 // An incomplete countdown is never shown: it is started over first.
@@ -1061,6 +1114,41 @@ class LockService : Service() {
                 } else {
                     hideOverlay()
                 }
+            }
+
+            LockPhase.LOCKED -> hideOverlay()
+
+            LockPhase.GRACE -> {
+                if (peekActive && isScreenUnlocked()) {
+                    val remaining = (peekEndElapsed - SystemClock.elapsedRealtime())
+                        .coerceAtLeast(0L)
+                    showGraceOverlay(remaining)
+                } else if (whitelistActive && isScreenUnlocked()) {
+                    if (whitelistUnlimited) {
+                        showWhitelistUnlimitedOverlay()
+                    } else {
+                        val remaining = (graceEndElapsed - SystemClock.elapsedRealtime())
+                            .coerceAtLeast(0L)
+                        showWhitelistOverlay(remaining)
+                    }
+                } else {
+                    hideOverlay()
+                }
+            }
+        }
+    }
+
+    private fun postNotification() {
+        val now = System.currentTimeMillis()
+        when (phase) {
+            LockPhase.IDLE -> {
+                notifications.showIdle(
+                    nextStartMillis.takeIf { it > now },
+                    canCancelPostponedManualLock(now),
+                )
+            }
+
+            LockPhase.WARNING -> {
                 if (warningCountdownComplete) {
                     notifications.showWarning(warningStartMillis, prefs.postponeMinutes)
                 } else {
@@ -1069,7 +1157,6 @@ class LockService : Service() {
             }
 
             LockPhase.LOCKED -> {
-                hideOverlay()
                 if (activeUntilMillis > now) {
                     notifications.showLocked(activeUntilMillis)
                 } else {
@@ -1081,19 +1168,16 @@ class LockService : Service() {
                 if (peekActive && isScreenUnlocked()) {
                     val remaining = (peekEndElapsed - SystemClock.elapsedRealtime())
                         .coerceAtLeast(0L)
-                    showGraceOverlay(remaining)
                     notifications.showGrace(
                         peekEndWall,
                         ceil(remaining / 1000.0).toInt(),
                     )
                 } else if (whitelistActive && isScreenUnlocked()) {
                     if (whitelistUnlimited) {
-                        showWhitelistUnlimitedOverlay()
                         notifications.showWhitelistUnlimited(activeUntilMillis)
                     } else {
                         val remaining = (graceEndElapsed - SystemClock.elapsedRealtime())
                             .coerceAtLeast(0L)
-                        showWhitelistOverlay(remaining)
                         notifications.showWhitelist(
                             graceEndWall,
                             remaining,
@@ -1101,7 +1185,6 @@ class LockService : Service() {
                         )
                     }
                 } else {
-                    hideOverlay()
                     if (activeUntilMillis > now) {
                         notifications.showLocked(activeUntilMillis)
                     } else {
@@ -1114,9 +1197,7 @@ class LockService : Service() {
         if (lastError.isNotBlank() && phase == LockPhase.LOCKED) {
             notifications.showError()
         }
-
-        publishState()
-        startTickerIfNeeded()
+        lastNotifiedUsageSeconds = UsageTracker.todaySeconds()
     }
 
     private fun showOverlay(title: String, subtitle: String) {

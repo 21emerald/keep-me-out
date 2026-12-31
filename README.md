@@ -23,7 +23,8 @@ Keep Me Out is a small, personal Android app that helps you use your phone less 
   - **Off** — every **unlock** grants a fresh whitelist duration. Leaving and re-entering a whitelisted app during the same unlock continues the remaining time.
   - **On** — one cumulative duration for the entire lock session, across unlocks. Once it is used up, opening a whitelisted app locks the phone again until the session ends.
 - **Countdown overlay** — a small pill at the top of the screen shows the remaining time. It is drawn as an accessibility overlay so it stays visible over the system phone/contacts app, which can hide ordinary overlays. If accessibility is not enabled, it falls back to a normal display-over-other-apps overlay.
-- **Persistent notification** — shows the next lock, current countdown, or session status, and provides a **Whitelist apps** action during a session.
+- **Daily usage time** — tracks how long the phone has been unlocked today. The timer runs whenever the screen is unlocked (from unlock until screen off or lock); the lock screen itself is not counted. The statistics day runs from 04:00 to 04:00 the next day and resets at 04:00. The time is shown to the second (hours, minutes and seconds) in the top status card of the app and on the same line as the next lock time / current lock status in the persistent notification.
+- **Persistent notification** — shows the next lock, current countdown, or session status together with today's usage time, and provides a **Whitelist apps** action during a session.
 - **Cancel a warning** — before the lock starts, cancel that occurrence from the app or the notification.
 - **One-time cleanup** — a one-time schedule is removed automatically after it finishes, or immediately when its only occurrence is cancelled or exited.
 - **Language** — switch between Chinese and English in the app. The UI, date/day formats, notifications and overlay follow the choice and it is remembered.
@@ -116,6 +117,13 @@ If you postpone a **Lock now** countdown, the floating countdown is hidden for a
 - If the schedule is turned on again while its time window is already running, the countdown starts immediately.
 - A one-time schedule is removed after its end, or immediately if its only occurrence is cancelled/exited.
 
+### Daily usage time
+
+- The top status card shows **Today's usage (from 4:00): Xh XXm XXs**, updated every second.
+- The notification status line is followed by **Today's usage Xh XXm XXs**, also updated every second.
+- Counting rules: the timer starts when the screen is unlocked and stops when the screen turns off or locks. The screen being on while still locked does not count. A statistics day starts at 04:00 and resets at 04:00 the next day.
+- Recording runs in the app process (while the accessibility service or the lock foreground service is alive). While unlocked it checkpoints to disk every 5 seconds, so a process kill loses at most one interval, and time while the process was dead is not credited when it reconnects.
+
 ### Language
 
 Tap **Language** and choose **中文** or **English**. The choice is stored by Android's per-app language setting and also appears in system app-language settings.
@@ -123,6 +131,7 @@ Tap **Language** and choose **中文** or **English**. The choice is stored by A
 ## Behavior details
 
 - Lock duration starts after the phone actually locks; the pre-lock warning is not included.
+- Today's usage counts only time the screen is unlocked: it starts on `USER_PRESENT` (or `SCREEN_ON` while already unlocked) and ends on `SCREEN_OFF`. The statistics day starts at 04:00 local time; an unlocked session that crosses 04:00 only contributes the time after 04:00 to the new day.
 - A lock from an unlocked screen is always preceded by a complete countdown: it is shown from its first second and runs out on screen. A countdown that was cut short (process killed, screen locked in between, lock noticed late) is started over, so the lock happens one full countdown later. The session end time does not move. Re-locks after an unlock inside a session still use the short grace countdown.
 - During an active session, every unlock gets `graceSeconds`; turning the screen off pauses the grace/whitelist timer.
 - The whitelist page opens after each unlock during an active session and lists only the whitelisted apps. Pressing Back on the page does nothing; Home still goes to the launcher, because the page is not a replacement launcher.
@@ -171,6 +180,8 @@ app/src/main/java/com/me/keepmeout/
   ui/OverlayController.kt         Fallback floating countdown
   ui/NotificationController.kt    Foreground notification and actions
   ui/ProtectionNotifier.kt        Alerts when protection is disabled during a lock
+  usage/UsageDay.kt               Pure logic: 04:00 day boundary, cross-day split, totals
+  usage/UsageTracker.kt           Unlock/screen-off listener, 5 s checkpoint, usage reader
 ```
 
 ## Tests
@@ -179,7 +190,7 @@ app/src/main/java/com/me/keepmeout/
 ./gradlew testDebugUnitTest
 ```
 
-Unit tests cover daily/weekly windows, overnight windows, one-time schedules, overlap, pre-lock boundaries, cancellation suppression, `enabledAt`, committed sessions, manual windows, one-time cleanup, and uninstall-screen classification (install allowed, uninstall blocked, device-admin/accessibility screens blocked).
+Unit tests cover daily/weekly windows, overnight windows, one-time schedules, overlap, pre-lock boundaries, cancellation suppression, `enabledAt`, committed sessions, manual windows, one-time cleanup, uninstall-screen classification (install allowed, uninstall blocked, device-admin/accessibility screens blocked), and the 04:00 usage-day boundary and cross-day split.
 
 ## License
 

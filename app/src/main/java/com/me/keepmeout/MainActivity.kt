@@ -39,6 +39,7 @@ import com.me.keepmeout.data.Schedule
 import com.me.keepmeout.data.ScheduleType
 import com.me.keepmeout.service.LockService
 import com.me.keepmeout.service.ServiceActions
+import com.me.keepmeout.usage.UsageTracker
 import com.me.keepmeout.util.PermissionState
 import com.me.keepmeout.util.TimeText
 import java.time.DayOfWeek
@@ -52,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: AppPrefs
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
+    private lateinit var usageTime: TextView
     private lateinit var cancelWarningButton: Button
     private lateinit var postponeWarningButton: Button
     private lateinit var warningActionsRow: LinearLayout
@@ -105,10 +107,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = AppPrefs(this)
+        UsageTracker.attach(this)
         setContentView(R.layout.activity_main)
 
         statusTitle = findViewById(R.id.statusTitle)
         statusDetail = findViewById(R.id.statusDetail)
+        usageTime = findViewById(R.id.usageTime)
         cancelWarningButton = findViewById(R.id.cancelWarningButton)
         postponeWarningButton = findViewById(R.id.postponeWarningButton)
         warningActionsRow = findViewById(R.id.warningActionsRow)
@@ -332,6 +336,7 @@ class MainActivity : Activity() {
         protectionSwitch.isEnabled = canEditSettings
         protectionFrozenNote.visibility = if (canEditSettings) View.GONE else View.VISIBLE
         startManualButton.isEnabled = phase == LockPhase.IDLE && canStartNow
+        usageTime.text = getString(R.string.usage_today, UsageTracker.todayText(this))
     }
 
     private fun refreshPermissions() {

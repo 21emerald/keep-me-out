@@ -17,6 +17,7 @@ import android.widget.TextView
 import com.me.keepmeout.R
 import com.me.keepmeout.data.AppPrefs
 import com.me.keepmeout.data.LockPhase
+import com.me.keepmeout.usage.UsageTracker
 
 class LockAccessibilityService : AccessibilityService() {
 
@@ -32,6 +33,7 @@ class LockAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         uninstallGuard = UninstallGuardController(this)
         instance = this
+        UsageTracker.attach(this)
         ensureLockService()
     }
 

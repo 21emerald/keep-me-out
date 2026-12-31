@@ -86,6 +86,10 @@
     <string name="no_tasks">No scheduled tasks yet.</string>
     <string name="footer_note">When the end time is reached, the app stops re-locking but does not unlock the phone automatically. Unlock it normally.</string>
 
+    <string name="usage_today">Today\'s usage (from 4:00): %1$s</string>
+    <string name="usage_duration">%1$dh %2$02dm %3$02ds</string>
+    <string name="notification_with_usage">%1$s · Today\'s usage %2$s</string>
+
     <string name="status_idle">Not locked</string>
     <string name="status_warning">Locking soon</string>
     <string name="status_locked">Locked</string>

@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.me.keepmeout.data.AppPrefs
+import com.me.keepmeout.usage.UsageTracker
 
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        UsageTracker.attach(context)
         val prefs = AppPrefs(context)
         val hasManual = prefs.manualStartMillis != null && (prefs.manualEndMillis ?: 0L) > System.currentTimeMillis()
         val hasCommitted = (prefs.committedEndMillis ?: 0L) > System.currentTimeMillis()
