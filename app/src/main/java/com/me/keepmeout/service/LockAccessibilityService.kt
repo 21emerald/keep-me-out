@@ -56,6 +56,14 @@ class LockAccessibilityService : AccessibilityService() {
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val foregroundPackage = event.packageName?.toString() ?: return
         lastForegroundPackage = foregroundPackage
+        // Background windows (for example the launcher while another app is on top) can
+        // also emit window-state events, so confirm with the topmost application window.
+        val topPackage = try {
+            currentForegroundPackage()
+        } catch (_: Exception) {
+            null
+        } ?: foregroundPackage
+        UsageTracker.onForegroundPackage(topPackage)
         LockService.instance?.onForegroundPackage(foregroundPackage)
     }
 
