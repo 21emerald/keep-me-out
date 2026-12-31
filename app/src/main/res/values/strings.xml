@@ -113,6 +113,9 @@
     <string name="permission_accessibility">无障碍锁屏（推荐）</string>
     <string name="permission_device_admin">设备管理器（兜底）</string>
     <string name="permission_exact_alarm">精确闹钟</string>
+    <string name="permission_usage_access">使用情况访问（今日使用时间）</string>
+    <string name="permission_usage_stats_on">已开启：今日使用时间包含凌晨 4:00 以来的完整记录</string>
+    <string name="permission_usage_stats_off">未开启：仅统计本应用运行期间的使用时间</string>
     <string name="permission_battery">电池优化</string>
     <string name="permission_secure">安全锁屏</string>
     <string name="permission_on">已开启</string>

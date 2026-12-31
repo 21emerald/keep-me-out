@@ -23,7 +23,7 @@ Keep Me Out is a small, personal Android app that helps you use your phone less 
   - **Off** — every **unlock** grants a fresh whitelist duration. Leaving and re-entering a whitelisted app during the same unlock continues the remaining time.
   - **On** — one cumulative duration for the entire lock session, across unlocks. Once it is used up, opening a whitelisted app locks the phone again until the session ends.
 - **Countdown overlay** — a small pill at the top of the screen shows the remaining time. It is drawn as an accessibility overlay so it stays visible over the system phone/contacts app, which can hide ordinary overlays. If accessibility is not enabled, it falls back to a normal display-over-other-apps overlay.
-- **Daily usage time** — tracks how long the phone has been unlocked today. The timer runs whenever the screen is unlocked (from unlock until screen off or lock); the lock screen itself is not counted. The statistics day runs from 04:00 to 04:00 the next day and resets at 04:00. The time is shown to the second (hours, minutes and seconds) in the top status card of the app and on the same line as the next lock time / current lock status in the persistent notification.
+- **Daily usage time** — tracks how long the phone has been unlocked today. The timer runs whenever the screen is unlocked (from unlock until screen off or lock); the lock screen itself is not counted. The statistics day runs from 04:00 to 04:00 the next day and resets at 04:00. With **Usage access** granted, the total is read from the system's screen/keyguard events (Android `UsageStatsManager`), so it covers the full time since 04:00 — including before the app was installed and while the app process was dead; without it, the app falls back to its own live timer. The time is shown to the second (hours, minutes and seconds) in the top status card of the app and on the same line as the next lock time / current lock status in the persistent notification.
 - **Persistent notification** — shows the next lock, current countdown, or session status together with today's usage time, and provides a **Whitelist apps** action during a session.
 - **Cancel a warning** — before the lock starts, cancel that occurrence from the app or the notification.
 - **One-time cleanup** — a one-time schedule is removed automatically after it finishes, or immediately when its only occurrence is cancelled or exited.
@@ -41,6 +41,7 @@ Keep Me Out is a small, personal Android app that helps you use your phone less 
   - Display over other apps (also used as the countdown fallback)
   - Accessibility service (recommended; used for locking, foreground-app detection, the countdown overlay and uninstall protection. It reads only the foreground app package for normal whitelist enforcement; only on uninstall or protection screens does it read on-screen text.)
   - Device admin (optional fallback for locking; required when uninstall protection is enabled. While active, Android blocks uninstall, force stop and clear data — all day, not only during lock sessions. May require PIN/pattern/password.)
+  - Usage access (recommended; lets the app fill in today's usage since 04:00 from the system's records, including time before installation. Locking still works without it, but usage then only counts from app start.)
   - Battery optimization whitelist (recommended)
 - Exact alarms: the app declares `USE_EXACT_ALARM`, intended for personal sideloading. It is granted at install and is not user-revocable.
 
@@ -76,10 +77,11 @@ Open the app and complete the rows in **Setup**:
 3. **Secure lock screen** — set a PIN, pattern, or password.
 4. **Accessibility** — enable **Keep Me Out Screen Lock**. It identifies the foreground app package to enforce the whitelist and reads screen text only on uninstall/protection screens. On Android 13+, if restricted settings appears, allow restricted settings from the app info menu first.
 5. **Device admin** (optional fallback; required for uninstall protection) — note that it can require a PIN/pattern/password on every unlock.
-6. **Battery optimization** — add the app to the whitelist. On Xiaomi/Redmi, OPPO/OnePlus, vivo and similar devices, also allow autostart or background activity.
-7. **Exact alarms** — normally available automatically; the app checks and reports any problem.
-8. **Emergency whitelist** — choose the apps, set the duration, and decide whether to limit the total duration. On some OEM ROMs also allow **background pop-up** so the whitelist page can reopen reliably.
-9. **Uninstall protection** — turn on **Prevent uninstall during locks** in the Protection section. It needs both accessibility and device admin; while a lock session is active, uninstall screens are intercepted and installs stay allowed.
+6. **Usage access** (recommended) — tap **Enable** and allow Keep Me Out in the system usage access list. Today's usage then includes the full unlocked time since 04:00, even before the app was installed.
+7. **Battery optimization** — add the app to the whitelist. On Xiaomi/Redmi, OPPO/OnePlus, vivo and similar devices, also allow autostart or background activity.
+8. **Exact alarms** — normally available automatically; the app checks and reports any problem.
+9. **Emergency whitelist** — choose the apps, set the duration, and decide whether to limit the total duration. On some OEM ROMs also allow **background pop-up** so the whitelist page can reopen reliably.
+10. **Uninstall protection** — turn on **Prevent uninstall during locks** in the Protection section. It needs both accessibility and device admin; while a lock session is active, uninstall screens are intercepted and installs stay allowed.
 
 For the first test, use short values: pre-lock **10 s**, grace **5 s**, and lock now **1 minute**.
 
@@ -122,7 +124,8 @@ If you postpone a **Lock now** countdown, the floating countdown is hidden for a
 - The top status card shows **Today's usage (from 4:00): Xh XXm XXs**, updated every second.
 - The notification status line is followed by **Today's usage Xh XXm XXs**, also updated every second.
 - Counting rules: the timer starts when the screen is unlocked and stops when the screen turns off or locks. The screen being on while still locked does not count. A statistics day starts at 04:00 and resets at 04:00 the next day.
-- Recording runs in the app process (while the accessibility service or the lock foreground service is alive). While unlocked it checkpoints to disk every 5 seconds, so a process kill loses at most one interval, and time while the process was dead is not credited when it reconnects.
+- With **Usage access** granted, the app recomputes today's unlocked total from the system's `UsageStatsManager` screen/keyguard events on start, unlock and screen off, so time before installation and time while the app process was dead is included; the live in-app timer smooths the seconds in between.
+- Without **Usage access**, recording runs in the app process (while the accessibility service or the lock foreground service is alive). While unlocked it checkpoints to disk every 5 seconds, so a process kill loses at most one interval, and time while the process was dead is not credited when it reconnects. Granting the permission in Setup and returning to the app fills the total in immediately.
 
 ### Language
 
@@ -131,7 +134,7 @@ Tap **Language** and choose **中文** or **English**. The choice is stored by A
 ## Behavior details
 
 - Lock duration starts after the phone actually locks; the pre-lock warning is not included.
-- Today's usage counts only time the screen is unlocked: it starts on `USER_PRESENT` (or `SCREEN_ON` while already unlocked) and ends on `SCREEN_OFF`. The statistics day starts at 04:00 local time; an unlocked session that crosses 04:00 only contributes the time after 04:00 to the new day.
+- Today's usage counts only time the screen is unlocked: the live timer starts on `USER_PRESENT` (or `SCREEN_ON` while already unlocked) and ends on `SCREEN_OFF`; the system backfill uses `SCREEN_INTERACTIVE` / `SCREEN_NON_INTERACTIVE` / `KEYGUARD_HIDDEN` / `KEYGUARD_SHOWN` with the same rule (screen on at the lock screen does not count). The statistics day starts at 04:00 local time; an unlocked session that crosses 04:00 only contributes the time after 04:00 to the new day.
 - A lock from an unlocked screen is always preceded by a complete countdown: it is shown from its first second and runs out on screen. A countdown that was cut short (process killed, screen locked in between, lock noticed late) is started over, so the lock happens one full countdown later. The session end time does not move. Re-locks after an unlock inside a session still use the short grace countdown.
 - During an active session, every unlock gets `graceSeconds`; turning the screen off pauses the grace/whitelist timer.
 - The whitelist page opens after each unlock during an active session and lists only the whitelisted apps. Pressing Back on the page does nothing; Home still goes to the launcher, because the page is not a replacement launcher.
@@ -181,7 +184,8 @@ app/src/main/java/com/me/keepmeout/
   ui/NotificationController.kt    Foreground notification and actions
   ui/ProtectionNotifier.kt        Alerts when protection is disabled during a lock
   usage/UsageDay.kt               Pure logic: 04:00 day boundary, cross-day split, totals
-  usage/UsageTracker.kt           Unlock/screen-off listener, 5 s checkpoint, usage reader
+  usage/ScreenUsageEvents.kt      Pure logic: unlocked time from system screen/keyguard events
+  usage/UsageTracker.kt           Unlock/screen-off listener, system usage sync, 5 s checkpoint
 ```
 
 ## Tests
@@ -190,7 +194,7 @@ app/src/main/java/com/me/keepmeout/
 ./gradlew testDebugUnitTest
 ```
 
-Unit tests cover daily/weekly windows, overnight windows, one-time schedules, overlap, pre-lock boundaries, cancellation suppression, `enabledAt`, committed sessions, manual windows, one-time cleanup, uninstall-screen classification (install allowed, uninstall blocked, device-admin/accessibility screens blocked), and the 04:00 usage-day boundary and cross-day split.
+Unit tests cover daily/weekly windows, overnight windows, one-time schedules, overlap, pre-lock boundaries, cancellation suppression, `enabledAt`, committed sessions, manual windows, one-time cleanup, uninstall-screen classification (install allowed, uninstall blocked, device-admin/accessibility screens blocked), the 04:00 usage-day boundary and cross-day split, and unlocked-time calculation from system screen/keyguard events.
 
 ## License
 

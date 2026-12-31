@@ -113,6 +113,9 @@
     <string name="permission_accessibility">Accessibility lock (recommended)</string>
     <string name="permission_device_admin">Device admin (fallback)</string>
     <string name="permission_exact_alarm">Exact alarms</string>
+    <string name="permission_usage_access">Usage access (today\'s usage)</string>
+    <string name="permission_usage_stats_on">On: includes the full time since 4:00 today</string>
+    <string name="permission_usage_stats_off">Off: only counts time while the app is running</string>
     <string name="permission_battery">Battery optimization</string>
     <string name="permission_secure">Secure lock screen</string>
     <string name="permission_on">On</string>

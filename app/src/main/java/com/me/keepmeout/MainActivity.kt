@@ -193,6 +193,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        UsageTracker.resync(this)
         refreshAll()
         if (serviceRelevant()) {
             startLockService(ServiceActions.ACTION_RECONCILE)
@@ -401,6 +402,21 @@ class MainActivity : Activity() {
                 else R.string.permission_open
             ),
             action = { openDeviceAdmin() },
+        )
+
+        val usageAccess = PermissionState.usageAccessGranted(this)
+        addPermissionRow(
+            label = getString(R.string.permission_usage_access),
+            status = getString(
+                if (usageAccess) R.string.permission_usage_stats_on
+                else R.string.permission_usage_stats_off
+            ),
+            ok = usageAccess,
+            required = false,
+            actionText = getString(
+                if (usageAccess) R.string.permission_settings else R.string.permission_open
+            ),
+            action = { openUsageAccessSettings() },
         )
 
         addPermissionRow(
@@ -885,6 +901,10 @@ class MainActivity : Activity() {
 
     private fun formatMinute(minute: Int): String =
         "%02d:%02d".format(minute / 60, minute % 60)
+
+    private fun openUsageAccessSettings() {
+        launchSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
 
     private fun openNotificationSettings() {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

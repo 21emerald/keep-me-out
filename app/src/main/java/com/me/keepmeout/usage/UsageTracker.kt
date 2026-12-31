@@ -1,15 +1,20 @@
 package com.me.keepmeout.usage
 
 import android.app.KeyguardManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageEventsQuery
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import com.me.keepmeout.util.PermissionState
 import com.me.keepmeout.util.TimeText
 
 /**
@@ -18,6 +23,10 @@ import com.me.keepmeout.util.TimeText
  * Every unlock starts a session and turning the screen off ends it, so the total is
  * the time the screen was unlocked. The running session is checkpointed to disk every
  * few seconds so that a process kill loses at most one interval.
+ *
+ * When usage access is granted, the total for the current statistics day is also read
+ * from the system's screen/keyguard usage events, so the time before the app was
+ * installed or while its process was dead is included as well.
  */
 object UsageTracker {
     private const val TAG = "UsageTracker"
@@ -27,6 +36,9 @@ object UsageTracker {
     private const val KEY_ACTIVE_START_WALL = "active_start_wall"
     private const val KEY_ACTIVE_START_ELAPSED = "active_start_elapsed"
     private const val CHECKPOINT_INTERVAL_MILLIS = 5_000L
+
+    /** Events are read this far before the 4:00 reset to learn whether it started unlocked. */
+    private const val EVENT_LOOKBACK_MILLIS = 6L * 60 * 60 * 1000
 
     private lateinit var appContext: Context
     private var receiverRegistered = false
@@ -92,10 +104,25 @@ object UsageTracker {
         }
     }
 
+    /**
+     * Re-reads the system usage events (for example after the user granted usage access)
+     * so today's total immediately includes time from before the app started.
+     */
+    fun resync(context: Context) {
+        attach(context)
+        synchronized(this) {
+            if (!initialized) return
+            val nowWall = System.currentTimeMillis()
+            val nowElapsed = SystemClock.elapsedRealtime()
+            syncWithSystem(nowWall, nowElapsed, isUnlocked())
+        }
+    }
+
     private fun reconcile() {
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val unlocked = isUnlocked()
+        if (syncWithSystem(nowWall, nowElapsed, unlocked)) return
         if (state.active) {
             // The process may have been dead while the phone was locked or used. Do not
             // credit the gap: if the screen is unlocked now, continue counting from now,
@@ -114,18 +141,88 @@ object UsageTracker {
 
     @Synchronized
     private fun onUnlocked() {
-        if (!initialized || state.active) return
-        state = UsageDay.start(state, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        if (!initialized) return
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (syncWithSystem(nowWall, nowElapsed, unlocked = true)) return
+        if (state.active) return
+        state = UsageDay.start(state, nowWall, nowElapsed)
         persist(apply = false)
         scheduleCheckpoint()
     }
 
     @Synchronized
     private fun onLocked() {
-        if (!initialized || !state.active) return
-        state = UsageDay.stop(state, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        if (!initialized) return
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (syncWithSystem(nowWall, nowElapsed, unlocked = false)) return
+        if (!state.active) return
+        state = UsageDay.stop(state, nowWall, nowElapsed)
         persist(apply = false)
         unscheduleCheckpoint()
+    }
+
+    /**
+     * Replaces the in-memory totals with the system's unlocked-screen time for the
+     * current statistics day and restarts the live session from now. Returns false
+     * when usage access is not granted or the system query fails, in which case the
+     * live tracking keeps its own numbers.
+     */
+    private fun syncWithSystem(nowWall: Long, nowElapsed: Long, unlocked: Boolean): Boolean {
+        val total = querySystemUsageMillis(nowWall) ?: return false
+        state = UsageDay.State(
+            bucketStart = UsageDay.bucketStart(nowWall),
+            accumulatedMillis = total,
+            activeStartWall = if (unlocked) nowWall else 0L,
+            activeStartElapsed = if (unlocked) nowElapsed else 0L,
+        )
+        persist(apply = false)
+        if (unlocked) scheduleCheckpoint() else unscheduleCheckpoint()
+        return true
+    }
+
+    private fun querySystemUsageMillis(nowWall: Long): Long? {
+        if (!PermissionState.usageAccessGranted(appContext)) return null
+        val manager = appContext.getSystemService(UsageStatsManager::class.java) ?: return null
+        val dayStart = UsageDay.bucketStart(nowWall)
+        val queryStart = dayStart - EVENT_LOOKBACK_MILLIS
+        return try {
+            val usageEvents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                val query = UsageEventsQuery.Builder(queryStart, nowWall)
+                    .setEventTypes(
+                        UsageEvents.Event.SCREEN_INTERACTIVE,
+                        UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                        UsageEvents.Event.KEYGUARD_HIDDEN,
+                        UsageEvents.Event.KEYGUARD_SHOWN,
+                        UsageEvents.Event.DEVICE_SHUTDOWN,
+                        UsageEvents.Event.DEVICE_STARTUP,
+                    )
+                    .build()
+                manager.queryEvents(query) ?: return null
+            } else {
+                manager.queryEvents(queryStart, nowWall) ?: return null
+            }
+            val events = ArrayList<ScreenEvent>()
+            val event = UsageEvents.Event()
+            while (usageEvents.hasNextEvent()) {
+                usageEvents.getNextEvent(event)
+                val type = when (event.eventType) {
+                    UsageEvents.Event.SCREEN_INTERACTIVE -> ScreenEventType.SCREEN_INTERACTIVE
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> ScreenEventType.SCREEN_NON_INTERACTIVE
+                    UsageEvents.Event.KEYGUARD_HIDDEN -> ScreenEventType.KEYGUARD_HIDDEN
+                    UsageEvents.Event.KEYGUARD_SHOWN -> ScreenEventType.KEYGUARD_SHOWN
+                    UsageEvents.Event.DEVICE_SHUTDOWN -> ScreenEventType.DEVICE_SHUTDOWN
+                    UsageEvents.Event.DEVICE_STARTUP -> ScreenEventType.DEVICE_STARTUP
+                    else -> continue
+                }
+                events.add(ScreenEvent(event.timeStamp, type))
+            }
+            ScreenUsageEvents.unlockedMillis(events, dayStart, nowWall)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read system usage events", e)
+            null
+        }
     }
 
     /** Seconds of usage in the current statistics day, including the running session. */

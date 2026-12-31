@@ -2,6 +2,7 @@ package com.me.keepmeout.util
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
@@ -29,6 +30,21 @@ object PermissionState {
     }
 
     fun overlayGranted(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    /**
+     * Usage access lets the app read the system's screen/keyguard usage events so
+     * today's usage time also covers time before the app started or while its process
+     * was dead. Optional: without it the app falls back to its own live tracking.
+     */
+    fun usageAccessGranted(context: Context): Boolean {
+        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return false
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(),
+            context.packageName,
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
 
     fun exactAlarmsGranted(context: Context): Boolean {
         val manager = context.getSystemService(AlarmManager::class.java)
